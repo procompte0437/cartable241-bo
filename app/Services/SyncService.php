@@ -1,0 +1,391 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Absence;
+use App\Models\Course;
+use App\Models\Evaluation;
+use App\Models\Grade;
+use App\Models\Notice;
+use App\Models\Remark;
+use App\Models\Report;
+use App\Models\School;
+use App\Models\SchoolClass;
+use App\Models\SchoolRecord;
+use App\Models\Staff;
+use App\Models\Student;
+use App\Models\Subject;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Synchronisation des données d'une école avec les téléphones de son personnel.
+ *
+ * Même principe qu'Ardoise241 : le téléphone travaille hors ligne, envoie ses
+ * lignes modifiées puis récupère tout ce dont la révision dépasse son curseur ;
+ * en cas de conflit la modification la plus récente gagne.
+ *
+ * En plus, ici, chacun n'a pas les mêmes droits : la direction voit et modifie
+ * tout, un enseignant seulement ses matières et ses classes. Toute ligne non
+ * autorisée est refusée (« rejected ») et le téléphone l'annule.
+ */
+class SyncService
+{
+    /** Dans l'ordre des dépendances : une évaluation arrive avant ses notes. */
+    public const TABLES = [
+        'classes' => SchoolClass::class,
+        'subjects' => Subject::class,
+        'staff' => Staff::class,
+        'courses' => Course::class,
+        'students' => Student::class,
+        'evaluations' => Evaluation::class,
+        'grades' => Grade::class,
+        'absences' => Absence::class,
+        'remarks' => Remark::class,
+        'notices' => Notice::class,
+        'reports' => Report::class,
+    ];
+
+    public const MAX_ROWS = 1000;
+
+    /** Colonnes envoyées au téléphone, en plus de uid, deleted et updatedAt. */
+    private const COLUMNS = [
+        'classes' => ['name', 'level', 'position'],
+        'subjects' => ['name', 'position'],
+        'staff' => ['name', 'phone', 'role', 'invite_code', 'account_id'],
+        'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
+        'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
+        'evaluations' => ['course_uid', 'term', 'title', 'held_on', 'max', 'weight'],
+        'grades' => ['eval_uid', 'student_uid', 'value', 'absent'],
+        'absences' => ['student_uid', 'class_uid', 'day', 'slot', 'kind', 'justified', 'reason', 'parent_reason'],
+        'remarks' => ['student_uid', 'course_uid', 'term', 'text'],
+        'notices' => ['kind', 'audience', 'class_uid', 'title', 'body', 'due_on', 'author_uid', 'author_name', 'sent_at'],
+        'reports' => ['student_uid', 'class_uid', 'term', 'data'],
+    ];
+
+    /** @var array{classes: string[], courses: string[], students: string[]}|null portée d'un enseignant, null pour la direction */
+    private ?array $scope = null;
+
+    private School $school;
+
+    private Staff $me;
+
+    public function sync(School $school, Staff $me, array $changes, int $since, ?string $scopeTag): array
+    {
+        $this->me = $me;
+        $touched = [];
+        $rejected = [];
+
+        DB::transaction(function () use ($school, $changes, &$touched, &$rejected) {
+            $this->school = School::query()->lockForUpdate()->findOrFail($school->id);
+            $this->loadScope();
+
+            foreach (self::TABLES as $table => $model) {
+                $rows = array_slice(array_filter((array) ($changes[$table] ?? []), 'is_array'), 0, self::MAX_ROWS);
+                if ($rows === []) {
+                    continue;
+                }
+                $uids = array_values(array_filter(array_map(fn ($r) => self::uid($r['uid'] ?? null, 100), $rows)));
+                $existing = $model::query()->where('school_id', $this->school->id)->whereIn('uid', $uids)->get()->keyBy('uid');
+                $refs = $this->references($table, $rows);
+
+                foreach ($rows as $row) {
+                    $uid = self::uid($row['uid'] ?? null, 100);
+                    if ($uid === null) {
+                        continue;
+                    }
+                    $record = $existing->get($uid);
+                    if (! $this->apply($table, $model, $uid, $row, $record, $refs)) {
+                        $rejected[] = ['table' => $table, 'uid' => $uid];
+                    } else {
+                        // Renvoyée même si elle était ancienne : le téléphone reprend la version du serveur.
+                        $touched[$table][] = $uid;
+                    }
+                }
+            }
+
+            $this->school->last_sync_at = now();
+            $this->school->save();
+            $this->loadScope(); // la direction a pu changer ses propres classes
+        });
+
+        $tag = $this->scope === null ? 'direction' : md5(json_encode($this->scope));
+        $reset = $since > 0 && $scopeTag !== $tag; // ce qu'il a le droit de voir a changé : on repart de zéro
+        $from = $reset ? 0 : $since;
+
+        $rows = [];
+        foreach (array_keys(self::TABLES) as $table) {
+            $rows[$table] = $this->pull($table, $from, $touched[$table] ?? []);
+        }
+
+        return ['cursor' => $this->school->rev, 'scope' => $tag, 'reset' => $reset, 'rejected' => $rejected, 'rows' => $rows];
+    }
+
+    // ---------------------------------------------------------------- lecture
+
+    private function loadScope(): void
+    {
+        if ($this->me->isDirection()) {
+            $this->scope = null;
+
+            return;
+        }
+        $courses = Course::query()->where('school_id', $this->school->id)->where('deleted', false)
+            ->where('staff_uid', $this->me->uid)->orderBy('uid')->get(['uid', 'class_uid']);
+        $classes = $courses->pluck('class_uid')->unique()->sort()->values()->all();
+
+        $this->scope = [
+            'courses' => $courses->pluck('uid')->all(),
+            'classes' => $classes,
+            'students' => Student::query()->where('school_id', $this->school->id)->where('deleted', false)
+                ->whereIn('class_uid', $classes)->orderBy('uid')->pluck('uid')->all(),
+        ];
+    }
+
+    private function visible(string $table): Builder
+    {
+        $query = self::TABLES[$table]::query()->where('school_id', $this->school->id);
+        if ($this->scope === null) {
+            return $query;
+        }
+        $mine = fn (string $column) => fn ($q) => $q->from('courses')->select($column)->where('school_id', $this->school->id)
+            ->where('deleted', false)->where('staff_uid', $this->me->uid);
+
+        return match ($table) {
+            'classes' => $query->whereIn('uid', $mine('class_uid')),
+            'subjects' => $query,
+            'staff' => $query->where('uid', $this->me->uid),
+            'courses' => $query->where('staff_uid', $this->me->uid),
+            'students', 'absences' => $query->whereIn('class_uid', $mine('class_uid')),
+            'evaluations', 'remarks' => $query->whereIn('course_uid', $mine('uid')),
+            'grades' => $query->whereIn('eval_uid', Evaluation::query()->select('uid')->where('school_id', $this->school->id)->whereIn('course_uid', $mine('uid'))),
+            'notices' => $query->where(fn ($q) => $q->whereIn('audience', ['all', 'staff'])
+                ->orWhere(fn ($w) => $w->where('audience', 'class')->whereIn('class_uid', $mine('class_uid')))),
+            'reports' => $query->whereRaw('1 = 0'),
+        };
+    }
+
+    private function pull(string $table, int $since, array $also): array
+    {
+        $columns = self::COLUMNS[$table];
+
+        return $this->visible($table)
+            ->where(fn ($q) => $q->where('rev', '>', $since)->when($also, fn ($w) => $w->orWhereIn('uid', $also)))
+            ->when($since === 0 && ! $also, fn ($q) => $q->where('deleted', false))
+            ->get(['uid', 'deleted', 'client_updated_at', ...$columns])
+            ->map(function (SchoolRecord $r) use ($table, $columns) {
+                $out = ['uid' => $r->uid, 'deleted' => $r->deleted, 'updatedAt' => $r->client_updated_at];
+                foreach ($columns as $c) {
+                    $out[$c] = $r->{$c};
+                }
+                if ($table === 'staff') {
+                    $out['joined'] = $r->account_id !== null;
+                    unset($out['account_id']);
+                }
+                if ($table === 'students' && $this->scope !== null) {
+                    unset($out['parent_code'], $out['student_code']); // réservés à la direction
+                }
+
+                return $out;
+            })->all();
+    }
+
+    // ---------------------------------------------------------------- écriture
+
+    /** Lignes citées par le lot (élèves, évaluations), chargées en une fois. */
+    private function references(string $table, array $rows): array
+    {
+        $refs = ['students' => collect(), 'evaluations' => collect()];
+        $pick = fn (string $key) => array_values(array_unique(array_filter(array_map(fn ($r) => self::uid($r[$key] ?? null), $rows))));
+        if (in_array($table, ['grades', 'absences', 'remarks'], true)) {
+            $refs['students'] = Student::query()->where('school_id', $this->school->id)->whereIn('uid', $pick('student_uid'))->get(['uid', 'class_uid'])->keyBy('uid');
+        }
+        if ($table === 'grades') {
+            $refs['evaluations'] = Evaluation::query()->where('school_id', $this->school->id)->whereIn('uid', $pick('eval_uid'))->get()->keyBy('uid');
+        }
+
+        return $refs;
+    }
+
+    /** Renvoie false si la ligne est refusée. */
+    private function apply(string $table, string $model, string $uid, array $row, ?SchoolRecord $record, array $refs): bool
+    {
+        $values = $this->values($table, $row);
+        $deleted = (bool) ($row['deleted'] ?? false);
+        if ($values === null || ! $this->allowed($table, $uid, $values, $record, $refs, $deleted)) {
+            return false;
+        }
+
+        // Une horloge de téléphone en avance ne doit pas verrouiller la ligne.
+        $updatedAt = min(max(0, (int) ($row['updatedAt'] ?? 0)), now()->getTimestampMs() + 60_000);
+        if ($record && $record->client_updated_at > $updatedAt) {
+            return true; // le serveur a plus récent : il la renvoie
+        }
+
+        $record ??= new $model(['school_id' => $this->school->id, 'uid' => $uid]);
+
+        if ($table === 'staff') {
+            if ($uid === 'owner') { // le créateur reste à la direction de son école
+                $values['role'] = 'direction';
+                $deleted = false;
+            }
+            if ($deleted) {
+                $record->account_id = null;
+                $record->invite_code = null;
+            } elseif (! $record->account_id && ! $record->invite_code) {
+                $record->invite_code = AccountService::inviteCode('E');
+            }
+        }
+        if ($table === 'students' && ! $deleted) {
+            $record->parent_code ??= AccountService::inviteCode('P');
+            $record->student_code ??= AccountService::inviteCode('S');
+        }
+        if ($table === 'absences' && $this->scope !== null) {
+            unset($values['justified'], $values['reason']); // seule la direction justifie
+        }
+        if ($table === 'notices' && ! $record->exists) {
+            $values += ['author_uid' => $this->me->uid, 'author_name' => $this->me->name];
+        }
+
+        $record->fill($values);
+        $record->deleted = $deleted;
+        $record->client_updated_at = $updatedAt;
+        $record->rev = ++$this->school->rev;
+        $record->save();
+
+        if ($table === 'students' && $deleted) {
+            $this->erase($record);
+        }
+
+        return true;
+    }
+
+    /** Élève retiré : ses proches perdent l'accès et ses données personnelles sont effacées, ici puis sur les téléphones. */
+    private function erase(Student $student): void
+    {
+        $student->links()->delete();
+        DB::table('student_photos')->where('student_id', $student->id)->delete();
+        $student->forceFill([
+            'last_name' => 'Élève retiré', 'first_name' => null, 'matricule' => null, 'sex' => null, 'birth_date' => null, 'birth_place' => null,
+            'parent_code' => null, 'student_code' => null, 'parents' => 0, 'has_account' => false, 'photo_hash' => null,
+        ])->save();
+
+        $blank = [
+            Grade::class => ['value' => null], Absence::class => ['reason' => null, 'parent_reason' => null],
+            Remark::class => ['text' => ''], Report::class => ['data' => []],
+        ];
+        foreach ($blank as $model => $empty) {
+            foreach ($model::query()->where('school_id', $this->school->id)->where('student_uid', $student->uid)->get() as $row) {
+                $row->forceFill($empty + ['deleted' => true, 'rev' => ++$this->school->rev])->save();
+            }
+        }
+    }
+
+    private function allowed(string $table, string $uid, array $v, ?SchoolRecord $record, array $refs, bool $deleted): bool
+    {
+        if ($table === 'reports') {
+            return false; // calculés et publiés par le serveur
+        }
+
+        // Identifiants calculés : deux téléphones qui notent le même élève écrivent la même ligne.
+        $student = isset($v['student_uid']) ? $refs['students']->get($v['student_uid']) : null;
+        if ($table === 'grades') {
+            $eval = $refs['evaluations']->get($v['eval_uid']);
+            if (! $student || ! $eval || $uid !== $v['eval_uid'].'.'.$v['student_uid'] || ($v['value'] !== null && $v['value'] > $eval->max)) {
+                return false;
+            }
+        }
+        if ($table === 'absences' && (! $student || $uid !== $v['day'].'.'.$v['slot'].'.'.$v['student_uid'])) {
+            return false;
+        }
+        if ($table === 'remarks' && (! $student || $uid !== $v['term'].'.'.($v['course_uid'] ?? '_').'.'.$v['student_uid'])) {
+            return false;
+        }
+
+        if ($this->scope === null) {
+            return true;
+        }
+
+        $course = fn (?string $c) => $c !== null && in_array($c, $this->scope['courses'], true);
+        $class = fn (?string $c) => $c !== null && in_array($c, $this->scope['classes'], true);
+
+        return match ($table) {
+            'evaluations' => $course($v['course_uid']) && (! $record || $course($record->course_uid)),
+            'grades' => $course($refs['evaluations']->get($v['eval_uid'])->course_uid) && $class($student->class_uid),
+            'absences' => $class($v['class_uid']) && $class($student->class_uid) && $student->class_uid === $v['class_uid'],
+            'remarks' => $course($v['course_uid']) && $class($student->class_uid),
+            'notices' => $v['audience'] === 'class' && $class($v['class_uid']) && (! $record || $record->author_uid === $this->me->uid),
+            default => false,
+        };
+    }
+
+    /** Nettoie une ligne venue du téléphone. Null si elle est inutilisable. */
+    private function values(string $table, array $r): ?array
+    {
+        $text = fn (string $k, int $max) => self::text($r[$k] ?? null, $max);
+        $ref = fn (string $k) => self::uid($r[$k] ?? null);
+        $date = fn (string $k) => self::date($r[$k] ?? null);
+        $num = fn (string $k, float $min, float $max, float $default) => is_numeric($r[$k] ?? null) ? min($max, max($min, (float) $r[$k])) : $default;
+        $term = min($this->school->terms, max(1, (int) ($r['term'] ?? 1)));
+
+        $v = match ($table) {
+            'classes' => ['name' => $text('name', 40), 'level' => $text('level', 40), 'position' => (int) $num('position', 0, 9999, 0)],
+            'subjects' => ['name' => $text('name', 60), 'position' => (int) $num('position', 0, 9999, 0)],
+            'staff' => ['name' => $text('name', 60), 'phone' => $text('phone', 30), 'role' => ($r['role'] ?? '') === 'direction' ? 'direction' : 'teacher'],
+            'courses' => ['class_uid' => $ref('class_uid'), 'subject_uid' => $ref('subject_uid'), 'staff_uid' => $ref('staff_uid'), 'coef' => $num('coef', 0.5, 20, 1)],
+            'students' => [
+                'class_uid' => $ref('class_uid'), 'matricule' => $text('matricule', 30), 'last_name' => $text('last_name', 60), 'first_name' => $text('first_name', 60),
+                'sex' => in_array($r['sex'] ?? null, ['M', 'F'], true) ? $r['sex'] : null, 'birth_date' => $date('birth_date'), 'birth_place' => $text('birth_place', 60),
+            ],
+            'evaluations' => ['course_uid' => $ref('course_uid'), 'term' => $term, 'title' => $text('title', 60) ?? 'Devoir', 'held_on' => $date('held_on') ?? now()->format('Y-m-d'), 'max' => $num('max', 1, 100, 20), 'weight' => $num('weight', 0.5, 10, 1)],
+            'grades' => [
+                'eval_uid' => $ref('eval_uid'), 'student_uid' => $ref('student_uid'), 'absent' => (bool) ($r['absent'] ?? false),
+                'value' => ! ($r['absent'] ?? false) && is_numeric($r['value'] ?? null) ? round(max(0, (float) $r['value']), 2) : null,
+            ],
+            'absences' => [
+                'student_uid' => $ref('student_uid'), 'class_uid' => $ref('class_uid'), 'day' => $date('day'),
+                'slot' => preg_match('/^(M|A|0[6-9]|1[0-9])$/', (string) ($r['slot'] ?? '')) ? $r['slot'] : null,
+                'kind' => ($r['kind'] ?? '') === 'retard' ? 'retard' : 'absence', 'justified' => (bool) ($r['justified'] ?? false), 'reason' => $text('reason', 200),
+            ],
+            'remarks' => ['student_uid' => $ref('student_uid'), 'course_uid' => $ref('course_uid'), 'term' => $term, 'text' => $text('text', 200) ?? ''],
+            'notices' => [
+                'kind' => ($r['kind'] ?? '') === 'devoir' ? 'devoir' : 'info',
+                'audience' => in_array($r['audience'] ?? null, ['all', 'families', 'staff', 'class'], true) ? $r['audience'] : 'all',
+                'class_uid' => $ref('class_uid'), 'title' => $text('title', 80), 'body' => $text('body', 2000), 'due_on' => $date('due_on'),
+                'sent_at' => (int) $num('sent_at', 0, now()->getTimestampMs(), now()->getTimestampMs()),
+            ],
+            default => [],
+        };
+
+        $required = [
+            'classes' => ['name'], 'subjects' => ['name'], 'staff' => ['name'], 'courses' => ['class_uid', 'subject_uid'], 'students' => ['last_name'],
+            'evaluations' => ['course_uid'], 'grades' => ['eval_uid', 'student_uid'], 'absences' => ['student_uid', 'class_uid', 'day', 'slot'],
+            'remarks' => ['student_uid'], 'notices' => ['title'],
+        ][$table] ?? [];
+        foreach ($required as $key) {
+            if ($v[$key] === null) {
+                return null;
+            }
+        }
+
+        return $v;
+    }
+
+    private static function uid(mixed $uid, int $max = 40): ?string
+    {
+        return is_string($uid) && preg_match('/^[A-Za-z0-9_.-]{1,'.$max.'}$/', $uid) ? $uid : null;
+    }
+
+    private static function text(mixed $value, int $max): ?string
+    {
+        $value = is_scalar($value) ? Str::limit(trim((string) $value), $max, '') : '';
+
+        return $value !== '' ? $value : null;
+    }
+
+    private static function date(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : null;
+    }
+}

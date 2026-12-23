@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Absence;
+use App\Models\Account;
+use App\Models\School;
+use App\Models\StudentLink;
+use App\Services\AccountService;
+use App\Services\FamilyService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+
+/** Espace des parents et des élèves. */
+class FamilyController extends Controller
+{
+    public function __construct(private FamilyService $family, private AccountService $accounts) {}
+
+    public function show(Request $request): JsonResponse
+    {
+        $account = $this->account($request);
+        $account->forceFill(['last_sync_at' => now()])->save();
+
+        return response()->json(['children' => $this->family->snapshot($account), 'account' => $this->accounts->payload($account)]);
+    }
+
+    /** Un parent explique une absence ; c'est la direction qui la justifie ensuite. */
+    public function reason(Request $request, int $student, int $absence): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:200']], ['reason.required' => 'Écrivez le motif.']);
+        $link = $this->link($request, $student);
+        abort_if($link->relation !== 'parent', 403, 'Seul un parent peut expliquer une absence.');
+
+        DB::transaction(function () use ($link, $absence, $data) {
+            $school = School::query()->lockForUpdate()->findOrFail($link->student->school_id);
+            $row = Absence::query()->where('school_id', $school->id)->where('student_uid', $link->student->uid)->where('deleted', false)->findOrFail($absence);
+            $row->forceFill(['parent_reason' => trim($data['reason']), 'rev' => ++$school->rev])->save();
+            $school->save();
+        });
+
+        return $this->show($request);
+    }
+
+    public function photo(Request $request, int $student): Response
+    {
+        return SchoolController::photoResponse($this->link($request, $student)->student);
+    }
+
+    public function unlink(Request $request, int $student): JsonResponse
+    {
+        $this->accounts->unlink($this->link($request, $student));
+
+        return $this->show($request);
+    }
+
+    private function link(Request $request, int $student): StudentLink
+    {
+        return $this->family->linked($this->account($request), $student) ?? abort(404);
+    }
+
+    private function account(Request $request): Account
+    {
+        return $request->attributes->get('account');
+    }
+}

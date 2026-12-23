@@ -1,0 +1,49 @@
+<?php
+
+use App\Http\Controllers\Api\AccountController;
+use App\Http\Controllers\Api\FamilyController;
+use App\Http\Controllers\Api\SchoolController;
+use Illuminate\Support\Facades\Route;
+
+// Application mobile : comptes par téléphone + code, données synchronisées.
+Route::prefix('app')->group(function () {
+    Route::middleware('throttle:15,1')->group(function () {
+        Route::post('/register', [AccountController::class, 'register']);
+        Route::post('/login', [AccountController::class, 'login']);
+        Route::post('/invite', [AccountController::class, 'checkInvite']);
+    });
+
+    Route::middleware('app.account')->group(function () {
+        Route::get('/me', [AccountController::class, 'me']);
+        Route::post('/profile', [AccountController::class, 'profile']);
+        Route::post('/logout', [AccountController::class, 'logout']);
+        Route::middleware('throttle:10,1')->group(function () {
+            Route::post('/join', [AccountController::class, 'join']);
+            Route::post('/schools', [AccountController::class, 'createSchool']);
+            Route::post('/code', [AccountController::class, 'changeCode']);
+            Route::post('/account/delete', [AccountController::class, 'destroy']);
+        });
+
+        // Parents et élèves.
+        Route::prefix('family')->group(function () {
+            Route::get('/', [FamilyController::class, 'show']);
+            Route::get('/{student}/photo', [FamilyController::class, 'photo'])->whereNumber('student');
+            Route::post('/{student}/absences/{absence}', [FamilyController::class, 'reason'])->whereNumber(['student', 'absence']);
+            Route::delete('/{student}', [FamilyController::class, 'unlink'])->whereNumber('student');
+        });
+
+        // Personnel de l'école.
+        Route::prefix('schools/{school}')->whereNumber('school')->group(function () {
+            Route::middleware('school.staff')->group(function () {
+                Route::post('/sync', [SchoolController::class, 'sync']);
+                Route::get('/students/{uid}/photo', [SchoolController::class, 'photo']);
+            });
+            Route::middleware('school.staff:direction')->group(function () {
+                Route::post('/', [SchoolController::class, 'update']);
+                Route::post('/reports', [SchoolController::class, 'reports']);
+                Route::post('/students/{uid}/photo', [SchoolController::class, 'uploadPhoto']);
+                Route::post('/{type}/{uid}/codes', [SchoolController::class, 'renewCodes'])->whereIn('type', ['students', 'staff']);
+            });
+        });
+    });
+});
