@@ -87,8 +87,35 @@ class CartableTest extends TestCase
         $base = ['phone' => '060000009', 'name' => 'X', 'code' => '241241', 'code_confirmation' => '241241'];
         $this->postJson('/api/app/register', $base)->assertStatus(422);
         $this->postJson('/api/app/register', $base + ['invite' => 'P22222222'])->assertStatus(422);
-        $this->postJson('/api/app/register', ['code' => '111111', 'code_confirmation' => '111111', 'school' => ['name' => 'E']] + $base)->assertStatus(422);
+        $this->postJson('/api/app/register', ['code' => '1111', 'code_confirmation' => '1111', 'school' => ['name' => 'E']] + $base)->assertStatus(422);
         $this->assertSame(1, Account::query()->count(), 'un échec ne doit laisser aucun compte');
+    }
+
+    public function test_a_weak_code_is_accepted(): void
+    {
+        $this->postJson('/api/app/register', ['phone' => '060000009', 'name' => 'X', 'code' => '111111', 'code_confirmation' => '111111', 'school' => ['name' => 'E']])->assertCreated();
+        $token = $this->postJson('/api/app/login', ['phone' => '060000009', 'code' => '111111'])->assertOk()->json('token');
+        $this->api($token, 'POST', '/code', ['current' => '111111', 'code' => '123456', 'code_confirmation' => '123456'])->assertOk();
+    }
+
+    public function test_a_parent_can_give_the_codes_of_all_children(): void
+    {
+        $this->setUpSchool();
+        [$a, $b, $z] = array_map(fn ($u) => $this->student($u)->parent_code, ['a', 'b', 'z']);
+        $base = ['phone' => '060000003', 'name' => 'Parent', 'code' => '241241', 'code_confirmation' => '241241'];
+
+        // Un seul mauvais code : aucun compte à moitié créé.
+        $this->postJson('/api/app/register', $base + ['invites' => [$a, 'P22222222']])->assertStatus(422);
+        $this->postJson('/api/app/register', $base + ['invites' => [$a, $this->student('b')->student_code]])->assertStatus(422);
+        $this->assertFalse(Account::query()->where('phone', '060000003')->exists());
+        $this->assertSame(0, $this->student('a')->parents);
+
+        $token = $this->postJson('/api/app/register', $base + ['invites' => [$a, strtolower($a), $b]])->assertCreated()->json('token');
+        $this->assertCount(2, $this->api($token, 'GET', '/family')->json('children'));
+
+        // Un autre enfant, une fois connecté.
+        $this->api($token, 'POST', '/join', ['invite' => $z])->assertOk();
+        $this->assertCount(3, $this->api($token, 'GET', '/family')->json('children'));
     }
 
     public function test_login_is_locked_after_repeated_failures(): void

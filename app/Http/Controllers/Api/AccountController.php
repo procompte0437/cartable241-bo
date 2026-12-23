@@ -22,6 +22,8 @@ class AccountController extends Controller
             'name' => ['required', 'string', 'max:60'],
             'device' => ['nullable', 'string', 'max:120'],
             'invite' => ['nullable', 'string', 'max:20'],
+            'invites' => ['nullable', 'array', 'max:10'],
+            'invites.*' => ['string', 'max:20'],
             'school' => ['nullable', 'array'],
             'school.name' => ['nullable', 'string', 'max:80'],
             'school.city' => ['nullable', 'string', 'max:60'],

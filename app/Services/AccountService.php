@@ -39,14 +39,17 @@ class AccountService
         return (str_starts_with($phone, '+') ? '+' : '').preg_replace('/\D+/', '', $phone);
     }
 
+    /** Un code facile (111111, 123456…) est accepté : l'application prévient seulement qu'il est faible. */
     public static function assertCode(string $code): void
     {
         if (! preg_match('/^\d{6}$/', $code)) {
             throw new RuntimeException('Le code doit avoir 6 chiffres.');
         }
-        if (preg_match('/^(\d)\1{5}$/', $code) || in_array($code, ['123456', '654321', '012345'], true)) {
-            throw new RuntimeException('Ce code est trop facile à deviner, choisissez-en un autre.');
-        }
+    }
+
+    public static function normalizeInvite(string $code): string
+    {
+        return strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', $code) ?? '');
     }
 
     public static function inviteCode(string $prefix): string
@@ -68,7 +71,7 @@ class AccountService
     }
 
     /**
-     * @param  array{phone:string, code:string, name:string, device?:?string, invite?:?string, school?:?array}  $data
+     * @param  array{phone:string, code:string, name:string, device?:?string, invite?:?string, invites?:?array, school?:?array}  $data
      * @return array{0: Account, 1: string}
      */
     public function register(array $data): array
@@ -93,8 +96,15 @@ class AccountService
                 'last_device' => $this->device($data['device'] ?? null),
             ]);
 
-            if (! empty($data['invite'])) {
-                $this->join($account, $data['invite']);
+            // Un parent peut donner les codes de tous ses enfants d'un coup : tous passent, ou aucun compte n'est créé.
+            $codes = array_values(array_unique(array_map(self::normalizeInvite(...), array_filter([$data['invite'] ?? null, ...($data['invites'] ?? [])]))));
+            if (count($codes) > 1 && array_filter($codes, fn (string $c) => ! str_starts_with($c, 'P'))) {
+                throw new RuntimeException('Plusieurs codes à la fois : seulement des codes parent (P…).');
+            }
+            if ($codes !== []) {
+                foreach ($codes as $code) {
+                    $this->join($account, $code);
+                }
             } elseif (trim((string) ($data['school']['name'] ?? '')) !== '') {
                 $this->createSchool($account, $data['school']);
             } else {
@@ -193,7 +203,7 @@ class AccountService
      */
     public function findInvite(string $code): array
     {
-        $code = strtoupper(preg_replace('/[^A-Za-z0-9]+/', '', $code) ?? '');
+        $code = self::normalizeInvite($code);
         $found = null;
         if (strlen($code) === 9) {
             $found = match ($code[0]) {
