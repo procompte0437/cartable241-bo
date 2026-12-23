@@ -11,7 +11,7 @@
   <a class="btn gold" href="{{ route('gestion.ecoles') }}">Toutes les écoles</a>
 </div>
 <div class="grid g4">
-  <div class="card kpi dark"><small>Écoles inscrites</small><b>{{ $total }}</b><i>+{{ $newWeek }} cette semaine</i></div>
+  <div class="card kpi dark"><small>Écoles inscrites</small><b>{{ $total }}</b><i>+{{ $newWeek }} cette semaine · <a style="color:inherit" href="{{ route('gestion.ecoles', ['statut' => 'repertoire']) }}">{{ $directory }} au répertoire</a></i></div>
   <a class="card kpi" style="text-decoration:none" href="{{ route('gestion.ecoles', ['statut' => 'essai']) }}"><small>En essai</small><b>{{ $counts['essai'] }}</b><i>{{ $counts['abonne'] }} abonnée(s)</i></a>
   <a class="card kpi" style="text-decoration:none" href="{{ route('gestion.ecoles', ['statut' => 'expire']) }}"><small>À renouveler</small><b style="color:var(--bad)">{{ $counts['expire'] }}</b><i>{{ $counts['bloque'] }} suspendue(s)</i></a>
   <div class="card kpi"><small>Élèves suivis</small><b>{{ number_format($students, 0, ',', ' ') }}</b><i>{{ $accounts }} compte(s)</i></div>

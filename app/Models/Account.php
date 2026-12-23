@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Account extends Model
 {
+    protected $table = 'comptes';
+
     protected $fillable = ['phone', 'name', 'code_hash', 'blocked', 'last_sync_at', 'last_device'];
 
     protected $hidden = ['code_hash'];

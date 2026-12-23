@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Staff extends SchoolRecord
 {
-    protected $table = 'staff';
+    protected $table = 'personnel';
 
     public function account(): BelongsTo
     {

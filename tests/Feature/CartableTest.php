@@ -283,9 +283,33 @@ class CartableTest extends TestCase
         $res = $this->sync($this->boss, ['students' => [['uid' => $uid, 'deleted' => true, 'last_name' => $name, 'class_uid' => 'k6']]], $since, 'direction')->assertOk();
 
         $this->assertSame([], $res->json('rejected'));
-        $this->assertDatabaseMissing('students', ['uid' => $uid, 'last_name' => $name]);
+        $this->assertDatabaseMissing('eleves', ['uid' => $uid, 'last_name' => $name]);
         $this->assertNull($student->fresh()->parent_code);
         $this->assertDatabaseHas('absences', ['student_uid' => $uid, 'reason' => null, 'deleted' => true]);
         $this->assertStringContainsString("2026-10-05.M.$uid", $res->getContent()); // le téléphone est prévenu
+    }
+
+    public function test_the_gabon_directory_loads_once_and_a_school_can_take_its_entry(): void
+    {
+        $this->seed();
+        $count = School::query()->count();
+        $this->assertGreaterThan(250, $count);
+        $this->seed(); // rejouable
+        $this->assertSame($count, School::query()->count());
+
+        $this->actingAs(User::factory()->create());
+        $this->get('/gestion')->assertOk()->assertViewHas('total', 1)->assertViewHas('directory', $count - 1);
+        $this->get('/gestion/ecoles?statut=repertoire')->assertOk()->assertSee('Non inscrite');
+        $entry = School::query()->where('name', 'Lycée National Léon Mba')->firstOrFail();
+        $this->get("/gestion/ecoles/{$entry->id}")->assertOk()->assertSee('Estuaire');
+
+        $this->travel(200)->days(); // l'essai part de l'inscription, pas du chargement
+        $this->register('060000077', 'Proviseur', ['school' => ['name' => 'lycee national leon mba', 'city' => 'Libreville']]);
+        $this->assertSame($count, School::query()->count());
+        $this->assertSame('essai', $entry->refresh()->status());
+        $this->assertSame(1, $entry->staff()->count());
+
+        $this->register('060000078', 'Autre', ['school' => ['name' => 'Lycée National Léon Mba', 'city' => 'Libreville']]);
+        $this->assertSame($count + 1, School::query()->count()); // une fiche prise ne se reprend pas
     }
 }

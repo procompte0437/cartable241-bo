@@ -19,12 +19,12 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('settings', function (Blueprint $table) {
+        Schema::create('parametres', function (Blueprint $table) {
             $table->string('key')->primary();
             $table->text('value')->nullable();
         });
 
-        Schema::create('accounts', function (Blueprint $table) {
+        Schema::create('comptes', function (Blueprint $table) {
             $table->id();
             $table->string('phone', 20)->unique();
             $table->string('name', 60);
@@ -35,18 +35,18 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        Schema::create('account_tokens', function (Blueprint $table) {
+        Schema::create('jetons_connexion', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('account_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('account_id')->constrained('comptes')->cascadeOnDelete();
             $table->string('token_hash', 64)->unique();
             $table->string('device', 120)->nullable();
             $table->timestamp('last_used_at')->nullable();
             $table->timestamps();
         });
 
-        Schema::create('schools', function (Blueprint $table) {
+        Schema::create('ecoles', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('owner_id')->nullable()->constrained('accounts')->nullOnDelete();
+            $table->foreignId('owner_id')->nullable()->constrained('comptes')->nullOnDelete();
             $table->string('name', 80);
             $table->string('city', 60)->nullable();
             $table->string('phone', 30)->nullable();
@@ -63,19 +63,19 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        $this->records('school_classes', function (Blueprint $table) {
+        $this->records('classes', function (Blueprint $table) {
             $table->string('name', 40);
             $table->string('level', 40)->nullable();
             $table->unsignedInteger('position')->default(0);
         });
 
-        $this->records('subjects', function (Blueprint $table) {
+        $this->records('matieres', function (Blueprint $table) {
             $table->string('name', 60);
             $table->unsignedInteger('position')->default(0);
         });
 
-        $this->records('staff', function (Blueprint $table) {
-            $table->foreignId('account_id')->nullable()->constrained()->nullOnDelete();
+        $this->records('personnel', function (Blueprint $table) {
+            $table->foreignId('account_id')->nullable()->constrained('comptes')->nullOnDelete();
             $table->string('name', 60);
             $table->string('phone', 30)->nullable();
             $table->string('role', 10)->default('teacher'); // direction | teacher
@@ -83,14 +83,14 @@ return new class extends Migration
             $table->index('account_id');
         });
 
-        $this->records('courses', function (Blueprint $table) {
+        $this->records('enseignements', function (Blueprint $table) {
             $table->string('class_uid', 40);
             $table->string('subject_uid', 40);
             $table->string('staff_uid', 40)->nullable();
             $table->decimal('coef', 4, 1)->default(1);
         });
 
-        $this->records('students', function (Blueprint $table) {
+        $this->records('eleves', function (Blueprint $table) {
             $table->string('class_uid', 40)->nullable();
             $table->string('matricule', 30)->nullable();
             $table->string('last_name', 60);
@@ -107,15 +107,15 @@ return new class extends Migration
         });
 
         // À part : les photos ne doivent pas être relues à chaque synchronisation.
-        Schema::create('student_photos', function (Blueprint $table) {
-            $table->foreignId('student_id')->primary()->constrained()->cascadeOnDelete();
+        Schema::create('photos_eleves', function (Blueprint $table) {
+            $table->foreignId('student_id')->primary()->constrained('eleves')->cascadeOnDelete();
             $table->longText('data');
         });
 
-        Schema::create('student_links', function (Blueprint $table) {
+        Schema::create('liens_eleves', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('account_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('student_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('account_id')->constrained('comptes')->cascadeOnDelete();
+            $table->foreignId('student_id')->constrained('eleves')->cascadeOnDelete();
             $table->string('relation', 10); // parent | student
             $table->timestamps();
             $table->unique(['account_id', 'student_id']);
@@ -131,7 +131,7 @@ return new class extends Migration
             $table->index(['school_id', 'course_uid']);
         });
 
-        $this->records('grades', function (Blueprint $table) {
+        $this->records('notes', function (Blueprint $table) {
             $table->string('eval_uid', 40);
             $table->string('student_uid', 40);
             $table->decimal('value', 5, 2)->nullable();
@@ -152,14 +152,14 @@ return new class extends Migration
             $table->index(['school_id', 'student_uid']);
         });
 
-        $this->records('remarks', function (Blueprint $table) {
+        $this->records('appreciations', function (Blueprint $table) {
             $table->string('student_uid', 40);
             $table->string('course_uid', 40)->nullable(); // null = avis du conseil de classe
             $table->unsignedTinyInteger('term');
             $table->string('text', 200);
         });
 
-        $this->records('notices', function (Blueprint $table) {
+        $this->records('messages', function (Blueprint $table) {
             $table->string('kind', 10)->default('info');       // info | devoir
             $table->string('audience', 10)->default('all');    // all | families | staff | class
             $table->string('class_uid', 40)->nullable();
@@ -172,7 +172,7 @@ return new class extends Migration
         });
 
         // Bulletins publiés : figés, une correction de note ne les change pas en silence.
-        $this->records('reports', function (Blueprint $table) {
+        $this->records('bulletins', function (Blueprint $table) {
             $table->string('student_uid', 40);
             $table->string('class_uid', 40);
             $table->unsignedTinyInteger('term');
@@ -185,7 +185,7 @@ return new class extends Migration
     {
         Schema::create($name, function (Blueprint $table) use ($columns) {
             $table->id();
-            $table->foreignId('school_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('school_id')->constrained('ecoles')->cascadeOnDelete();
             $table->string('uid', 100);
             $columns($table);
             $table->boolean('deleted')->default(false);
@@ -199,7 +199,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        foreach (['reports', 'notices', 'remarks', 'absences', 'grades', 'evaluations', 'student_links', 'student_photos', 'students', 'courses', 'staff', 'subjects', 'school_classes', 'schools', 'account_tokens', 'accounts', 'settings'] as $table) {
+        foreach (['bulletins', 'messages', 'appreciations', 'absences', 'notes', 'evaluations', 'liens_eleves', 'photos_eleves', 'eleves', 'enseignements', 'personnel', 'matieres', 'classes', 'ecoles', 'jetons_connexion', 'comptes', 'parametres'] as $table) {
             Schema::dropIfExists($table);
         }
     }

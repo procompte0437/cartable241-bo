@@ -4,7 +4,7 @@ namespace App\Models;
 
 class Notice extends SchoolRecord
 {
-    protected $table = 'notices';
+    protected $table = 'messages';
 
     protected function fieldCasts(): array
     {

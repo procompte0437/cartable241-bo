@@ -4,7 +4,7 @@
 <a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
 <div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div>@include('gestion._statut')</div>
 <div class="grid g4" style="margin-bottom:18px">
-  <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)' }}</i></div>
+  <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->inDirectory() ? '—' : $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->inDirectory() ? 'l\'essai démarre à l\'inscription' : ($school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)') }}</i></div>
   <div class="card kpi"><small>Élèves</small><b>{{ $school->students_count }}</b><i>{{ $school->classes_count }} classe(s)</i></div>
   <div class="card kpi"><small>Personnel</small><b>{{ $school->staff_count }}</b><i>direction et enseignants</i></div>
   <div class="card kpi"><small>Parents connectés</small><b>{{ $parents }}</b><i>comptes rattachés</i></div>

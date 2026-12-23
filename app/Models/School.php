@@ -6,10 +6,13 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 /** C'est l'école qui s'abonne. Les familles ne paient rien. */
 class School extends Model
 {
+    protected $table = 'ecoles';
+
     public const DEFAULT_TRIAL_DAYS = 90;
 
     protected $guarded = ['id'];
@@ -70,11 +73,24 @@ class School extends Model
         return max(0, (int) ceil(now()->diffInSeconds($this->accessEndsAt(), false) / 86400));
     }
 
-    /** bloque, expire, abonne ou essai. */
+    /** Connue par le répertoire du Gabon, mais aucune direction ne l'a encore ouverte. */
+    public function inDirectory(): bool
+    {
+        return $this->owner_id === null && $this->rev === 0;
+    }
+
+    /** Compare deux écoles sans tenir compte des accents ni des majuscules. */
+    public static function directoryKey(string $name, ?string $city): string
+    {
+        return Str::slug($name).'|'.Str::slug((string) $city);
+    }
+
+    /** bloque, repertoire, expire, abonne ou essai. */
     public function status(): string
     {
         return match (true) {
             $this->blocked => 'bloque',
+            $this->inDirectory() => 'repertoire',
             $this->isExpired() => 'expire',
             (bool) $this->paid_until?->isFuture() => 'abonne',
             default => 'essai',

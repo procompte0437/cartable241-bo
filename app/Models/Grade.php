@@ -4,7 +4,7 @@ namespace App\Models;
 
 class Grade extends SchoolRecord
 {
-    protected $table = 'grades';
+    protected $table = 'notes';
 
     protected function fieldCasts(): array
     {

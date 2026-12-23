@@ -21,7 +21,7 @@ use RuntimeException;
  */
 class ConsoleController extends Controller
 {
-    public const STATUSES = ['essai' => 'En essai', 'abonne' => 'Abonnée', 'expire' => 'Expirée', 'bloque' => 'Suspendue'];
+    public const STATUSES = ['essai' => 'En essai', 'abonne' => 'Abonnée', 'expire' => 'Expirée', 'bloque' => 'Suspendue', 'repertoire' => 'Non inscrite'];
 
     public function __construct(private AccountService $accounts) {}
 
@@ -52,7 +52,7 @@ class ConsoleController extends Controller
 
     public function home(): View
     {
-        $all = School::query()->with('owner')->withCount('students')->get();
+        [$directory, $all] = School::query()->with('owner')->withCount('students')->get()->partition(fn (School $s) => $s->inDirectory());
         $counts = array_fill_keys(array_keys(self::STATUSES), 0);
         foreach ($all as $school) {
             $counts[$school->status()]++;
@@ -60,6 +60,7 @@ class ConsoleController extends Controller
 
         return view('gestion.tableau', [
             'total' => $all->count(),
+            'directory' => $directory->count(),
             'counts' => $counts,
             'newWeek' => $all->filter(fn (School $s) => $s->created_at->gt(now()->subDays(7)))->count(),
             'students' => Student::query()->where('deleted', false)->count(),
@@ -75,7 +76,8 @@ class ConsoleController extends Controller
         $q = trim((string) $request->query('q', ''));
         $status = (string) $request->query('statut', '');
         // Le statut dépend de la durée d'essai globale : on le calcule en PHP.
-        $rows = School::query()->with('owner')->withCount('students')->orderByDesc('created_at')
+        $rows = School::query()->with('owner')->withCount('students')
+            ->orderByRaw('case when owner_id is null and rev = 0 then 1 else 0 end')->orderByDesc('created_at')->orderBy('name')
             ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->whereLike('name', "%$q%")->orWhereLike('city', "%$q%")->orWhereLike('phone', "%$q%")))
             ->get();
         if (isset(self::STATUSES[$status])) {

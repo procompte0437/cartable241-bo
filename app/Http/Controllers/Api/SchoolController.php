@@ -100,7 +100,7 @@ class SchoolController extends Controller
         $hash = DB::transaction(function () use ($school, $uid, $binary) {
             $locked = School::query()->lockForUpdate()->findOrFail($school);
             $student = Student::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
-            DB::table('student_photos')->updateOrInsert(['student_id' => $student->id], ['data' => base64_encode($binary)]);
+            DB::table('photos_eleves')->updateOrInsert(['student_id' => $student->id], ['data' => base64_encode($binary)]);
             $student->forceFill(['photo_hash' => sha1($binary), 'rev' => ++$locked->rev])->save();
             $locked->save();
 
@@ -122,7 +122,7 @@ class SchoolController extends Controller
 
     public static function photoResponse(Student $student): Response
     {
-        $data = DB::table('student_photos')->where('student_id', $student->id)->value('data');
+        $data = DB::table('photos_eleves')->where('student_id', $student->id)->value('data');
         abort_if(! $data, 404);
 
         return response(base64_decode($data), 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=86400']);

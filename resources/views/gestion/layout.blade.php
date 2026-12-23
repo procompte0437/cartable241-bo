@@ -77,6 +77,7 @@ tbody tr.link:hover{background:#F5F9FE}
 .pill:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .p-essai{background:var(--warnbg);color:var(--warn)}
 .p-abonne{background:var(--okbg);color:var(--ok)}
+.p-repertoire{background:#e8edf5;color:#5b6880}
 .p-expire{background:var(--badbg);color:var(--bad)}
 .p-bloque{background:var(--offbg);color:var(--off)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:12px;padding:10px 16px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;text-decoration:none;white-space:nowrap;transition:transform .1s,background .15s,box-shadow .15s}

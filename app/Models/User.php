@@ -14,6 +14,8 @@ use Illuminate\Notifications\Notifiable;
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
+    protected $table = 'administrateurs';
+
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 

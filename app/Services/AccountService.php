@@ -154,23 +154,35 @@ class AccountService
 
     public function createSchool(Account $account, array $data): School
     {
-        $school = School::query()->create([
+        $name = Str::limit(trim($data['name']), 80, '');
+        $city = Str::limit(trim((string) ($data['city'] ?? '')), 60, '') ?: null;
+        $fields = [
             'owner_id' => $account->id,
-            'name' => Str::limit(trim($data['name']), 80, ''),
-            'city' => Str::limit(trim((string) ($data['city'] ?? '')), 60, '') ?: null,
             'head' => $account->name,
             'phone' => $account->phone,
             'year' => self::currentYear(),
             'terms' => 3,
             'trial_started_at' => now(),
             'rev' => 1,
-        ]);
+        ];
+        $school = $this->claimFromDirectory($name, $city, $fields) ?? School::query()->create(['name' => $name, 'city' => $city] + $fields);
         Staff::query()->create([
             'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account->id, 'name' => $account->name,
             'phone' => $account->phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,
         ]);
 
         return $school;
+    }
+
+    /** L'école est déjà au répertoire : la direction reprend sa fiche au lieu d'en créer une seconde. */
+    private function claimFromDirectory(string $name, ?string $city, array $fields): ?School
+    {
+        $free = School::query()->whereNull('owner_id')->where('rev', 0)->where('blocked', false);
+        $match = (clone $free)->get(['id', 'name', 'city'])
+            ->first(fn (School $s) => School::directoryKey($s->name, $s->city) === School::directoryKey($name, $city));
+
+        // La condition est revérifiée à l'écriture : deux inscriptions simultanées ne prennent pas la même fiche.
+        return $match && $free->whereKey($match->id)->update($fields) === 1 ? $match->fresh() : null;
     }
 
     /**

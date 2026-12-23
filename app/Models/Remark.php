@@ -4,7 +4,7 @@ namespace App\Models;
 
 class Remark extends SchoolRecord
 {
-    protected $table = 'remarks';
+    protected $table = 'appreciations';
 
     protected function fieldCasts(): array
     {

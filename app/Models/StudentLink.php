@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class StudentLink extends Model
 {
+    protected $table = 'liens_eleves';
+
     protected $fillable = ['account_id', 'student_id', 'relation'];
 
     public function student(): BelongsTo

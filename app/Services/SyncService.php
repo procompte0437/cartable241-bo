@@ -149,7 +149,7 @@ class SyncService
         if ($this->scope === null) {
             return $query;
         }
-        $mine = fn (string $column) => fn ($q) => $q->from('courses')->select($column)->where('school_id', $this->school->id)
+        $mine = fn (string $column) => fn ($q) => $q->from('enseignements')->select($column)->where('school_id', $this->school->id)
             ->where('deleted', false)->where('staff_uid', $this->me->uid);
 
         return match ($table) {
@@ -265,7 +265,7 @@ class SyncService
     private function erase(Student $student): void
     {
         $student->links()->delete();
-        DB::table('student_photos')->where('student_id', $student->id)->delete();
+        DB::table('photos_eleves')->where('student_id', $student->id)->delete();
         $student->forceFill([
             'last_name' => 'Élève retiré', 'first_name' => null, 'matricule' => null, 'sex' => null, 'birth_date' => null, 'birth_place' => null,
             'parent_code' => null, 'student_code' => null, 'parents' => 0, 'has_account' => false, 'photo_hash' => null,

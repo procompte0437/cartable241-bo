@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AccountToken extends Model
 {
+    protected $table = 'jetons_connexion';
+
     protected $fillable = ['account_id', 'token_hash', 'device', 'last_used_at'];
 
     protected function casts(): array

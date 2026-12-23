@@ -4,7 +4,7 @@ namespace App\Models;
 
 class Subject extends SchoolRecord
 {
-    protected $table = 'subjects';
+    protected $table = 'matieres';
 
     protected function fieldCasts(): array
     {

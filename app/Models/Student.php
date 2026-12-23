@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Student extends SchoolRecord
 {
-    protected $table = 'students';
+    protected $table = 'eleves';
 
     protected function fieldCasts(): array
     {

@@ -1,4 +1,4 @@
-@if ($school->blocked)
+@if ($school->blocked || $school->inDirectory())
   <span class="mut">—</span>
 @elseif ($school->isExpired())
   <span style="color:var(--bad);font-weight:600">depuis le {{ $school->accessEndsAt()->translatedFormat('d M Y') }}</span>
