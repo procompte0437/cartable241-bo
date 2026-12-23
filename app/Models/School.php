@@ -30,6 +30,12 @@ class School extends Model
         return $this->belongsTo(Account::class, 'owner_id');
     }
 
+    /** Ville du référentiel ; « city » en garde le nom. */
+    public function place(): BelongsTo
+    {
+        return $this->belongsTo(City::class, 'city_id');
+    }
+
     public function staff(): HasMany
     {
         return $this->hasMany(Staff::class)->where('deleted', false);
@@ -101,7 +107,7 @@ class School extends Model
     public function payload(): array
     {
         return [
-            'id' => $this->id, 'name' => $this->name, 'city' => $this->city, 'phone' => $this->phone,
+            'id' => $this->id, 'name' => $this->name, 'city' => $this->city, 'cityId' => $this->city_id, 'province' => $this->place?->province?->name, 'provinceId' => $this->place?->province_id, 'phone' => $this->phone,
             'head' => $this->head, 'year' => $this->year, 'terms' => $this->terms,
             'status' => $this->status(), 'blocked' => $this->blocked,
             'endsAt' => $this->accessEndsAt()->getTimestampMs(), 'daysLeft' => $this->daysLeft(),

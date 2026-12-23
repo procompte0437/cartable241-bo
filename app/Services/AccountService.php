@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Account;
 use App\Models\AccountToken;
+use App\Models\City;
 use App\Models\School;
 use App\Models\Staff;
 use App\Models\Student;
@@ -155,7 +156,7 @@ class AccountService
     public function createSchool(Account $account, array $data): School
     {
         $name = Str::limit(trim($data['name']), 80, '');
-        $city = Str::limit(trim((string) ($data['city'] ?? '')), 60, '') ?: null;
+        $place = City::fields($data);
         $fields = [
             'owner_id' => $account->id,
             'head' => $account->name,
@@ -165,7 +166,7 @@ class AccountService
             'trial_started_at' => now(),
             'rev' => 1,
         ];
-        $school = $this->claimFromDirectory($name, $city, $fields) ?? School::query()->create(['name' => $name, 'city' => $city] + $fields);
+        $school = $this->claimFromDirectory($name, $place['city'], $fields) ?? School::query()->create(['name' => $name] + $place + $fields);
         Staff::query()->create([
             'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account->id, 'name' => $account->name,
             'phone' => $account->phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,

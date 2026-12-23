@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\City;
 use App\Models\Course;
 use App\Models\School;
 use App\Models\Staff;
@@ -41,12 +42,13 @@ class SchoolController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'city' => ['nullable', 'string', 'max:60'],
+            'city_id' => ['nullable', 'integer', 'exists:villes,id'],
             'phone' => ['nullable', 'string', 'max:30'],
             'head' => ['nullable', 'string', 'max:60'],
             'year' => ['required', 'regex:/^\d{4}-\d{4}$/'],
             'terms' => ['required', 'in:2,3'],
         ], ['year.regex' => 'L\'année doit s\'écrire 2026-2027.']);
-        $this->school($request)->update($data);
+        $this->school($request)->update(City::fields($data) + $data);
 
         return response()->json(['account' => $accounts->payload($this->account($request))]);
     }

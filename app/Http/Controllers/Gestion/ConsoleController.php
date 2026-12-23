@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Gestion;
 
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\City;
+use App\Models\Province;
 use App\Models\School;
 use App\Models\Setting;
 use App\Models\Student;
@@ -52,7 +54,7 @@ class ConsoleController extends Controller
 
     public function home(): View
     {
-        [$directory, $all] = School::query()->with('owner')->withCount('students')->get()->partition(fn (School $s) => $s->inDirectory());
+        [$directory, $all] = School::query()->with('owner', 'place.province')->withCount('students')->get()->partition(fn (School $s) => $s->inDirectory());
         $counts = array_fill_keys(array_keys(self::STATUSES), 0);
         foreach ($all as $school) {
             $counts[$school->status()]++;
@@ -75,9 +77,14 @@ class ConsoleController extends Controller
     {
         $q = trim((string) $request->query('q', ''));
         $status = (string) $request->query('statut', '');
+        $places = Province::tree();
+        $province = $places->firstWhere('id', (int) $request->query('province'));
+        $city = $province?->cities->firstWhere('id', (int) $request->query('ville'));
         // Le statut dépend de la durée d'essai globale : on le calcule en PHP.
-        $rows = School::query()->with('owner')->withCount('students')
+        $rows = School::query()->with(['owner', 'place.province'])->withCount('students')
             ->orderByRaw('case when owner_id is null and rev = 0 then 1 else 0 end')->orderByDesc('created_at')->orderBy('name')
+            ->when($province, fn ($w) => $w->whereHas('place', fn ($x) => $x->where('province_id', $province->id)))
+            ->when($city, fn ($w) => $w->where('city_id', $city->id))
             ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->whereLike('name', "%$q%")->orWhereLike('city', "%$q%")->orWhereLike('phone', "%$q%")))
             ->get();
         if (isset(self::STATUSES[$status])) {
@@ -87,14 +94,15 @@ class ConsoleController extends Controller
 
         return view('gestion.ecoles', [
             'schools' => new LengthAwarePaginator($rows->forPage($page, 25)->values(), $rows->count(), 25, $page, ['path' => $request->url(), 'query' => $request->query()]),
-            'q' => $q, 'status' => $status,
+            'q' => $q, 'status' => $status, 'places' => $places, 'province' => $province, 'city' => $city,
         ]);
     }
 
     public function school(School $school): View
     {
         return view('gestion.ecole', [
-            'school' => $school->load('owner')->loadCount(['students', 'classes', 'staff']),
+            'school' => $school->load('owner', 'place.province')->loadCount(['students', 'classes', 'staff']),
+            'places' => Province::tree(),
             'parents' => (int) $school->students()->sum('parents'),
             'staff' => $school->staff()->with('account')->orderBy('role')->orderBy('name')->get(),
             'globalDays' => School::globalTrialDays(),
@@ -130,6 +138,13 @@ class ConsoleController extends Controller
         $school->update(['blocked' => ! $school->blocked]);
 
         return back()->with('ok', $school->blocked ? 'École suspendue.' : 'École réactivée.');
+    }
+
+    public function place(Request $request, School $school): RedirectResponse
+    {
+        $school->update(City::fields($request->validate(['city_id' => ['required', 'integer', 'exists:villes,id']], ['city_id.required' => 'Choisissez une ville.'])));
+
+        return back()->with('ok', 'Ville enregistrée : '.$school->city.'.');
     }
 
     public function note(Request $request, School $school): RedirectResponse

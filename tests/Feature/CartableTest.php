@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\City;
 use App\Models\Grade;
+use App\Models\Province;
 use App\Models\School;
 use App\Models\Staff;
 use App\Models\Student;
@@ -311,5 +313,56 @@ class CartableTest extends TestCase
 
         $this->register('060000078', 'Autre', ['school' => ['name' => 'Lycée National Léon Mba', 'city' => 'Libreville']]);
         $this->assertSame($count + 1, School::query()->count()); // une fiche prise ne se reprend pas
+    }
+
+    public function test_provinces_and_cities_feed_the_school_form(): void
+    {
+        $this->assertNull($this->school->city_id); // inscrite avant le référentiel, ville tapée
+        $this->seed();
+        $this->assertSame('Woleu-Ntem', $this->school->refresh()->place->province->name);
+        $this->assertSame(0, School::query()->whereNull('city_id')->count());
+
+        $places = $this->getJson('/api/app/places')->assertOk()->assertJsonCount(9, 'provinces')->json('provinces');
+        $this->assertSame('Estuaire', $places[0]['name']);
+        $city = collect($places)->firstWhere('name', 'Nyanga')['cities'][0];
+
+        $token = $this->register('060000080', 'Chef', ['school' => ['name' => 'Well École', 'city_id' => $city['id']]]);
+        $this->api($token, 'GET', '/me')->assertJsonPath('account.spaces.0.school.city', $city['name'])->assertJsonPath('account.spaces.0.school.province', 'Nyanga');
+        $this->postJson('/api/app/register', ['phone' => '060000081', 'name' => 'X', 'code' => '241241', 'code_confirmation' => '241241', 'school' => ['name' => 'Y', 'city_id' => 99999]])->assertStatus(422);
+
+        // Réglages de l'école : liste, puis ancienne application qui n'envoie que le nom.
+        $settings = ['name' => 'École Test', 'year' => '2026-2027', 'terms' => 3];
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}", $settings + ['city_id' => $city['id']])->assertOk();
+        $this->assertSame($city['name'], $this->school->refresh()->city);
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}", $settings + ['city' => 'port gentil'])->assertOk();
+        $this->assertSame('Port-Gentil', $this->school->refresh()->city);
+    }
+
+    public function test_the_console_manages_provinces_and_cities(): void
+    {
+        $this->get('/gestion/referentiels')->assertRedirect('/gestion/connexion');
+        $this->actingAs(User::factory()->create());
+        $this->get('/gestion/referentiels')->assertOk(); // encore vide
+        $this->seed();
+        $oyem = City::query()->where('name', 'Oyem')->firstOrFail();
+        $this->get('/gestion/referentiels?province='.$oyem->province_id)->assertOk()->assertSee('Minvoul');
+
+        $this->post("/gestion/provinces/{$oyem->province_id}/villes", ['name' => ' oyem '])->assertSessionHasErrors('name');
+        $this->post("/gestion/provinces/{$oyem->province_id}/villes", ['name' => 'Bolossoville'])->assertSessionHas('ok');
+        $new = City::query()->where('name', 'Bolossoville')->firstOrFail();
+        $this->post("/gestion/ecoles/{$this->school->id}/ville", ['city_id' => $new->id])->assertSessionHas('ok');
+        $this->get("/gestion/ecoles?province={$new->province_id}&ville={$new->id}")->assertOk()->assertSee('École Test')->assertDontSee('Lycée Richard');
+        $this->get("/gestion/ecoles/{$this->school->id}")->assertOk()->assertSee('Bolossoville, Woleu-Ntem');
+
+        $this->put("/gestion/villes/{$new->id}", ['name' => 'Bolossoville 2', 'province_id' => $new->province_id])->assertSessionHas('ok');
+        $this->assertSame('Bolossoville 2', $this->school->refresh()->city);
+        $this->delete("/gestion/villes/{$new->id}")->assertSessionHas('error');
+        $this->delete("/gestion/provinces/{$new->province_id}")->assertSessionHas('error');
+
+        $this->post('/gestion/provinces', ['name' => 'Essai'])->assertSessionHas('ok');
+        $province = Province::query()->where('name', 'Essai')->firstOrFail();
+        $this->put("/gestion/provinces/{$province->id}", ['name' => 'Essai 2'])->assertSessionHas('ok');
+        $this->delete("/gestion/provinces/{$province->id}")->assertSessionHas('ok');
+        $this->assertSame(9, Province::query()->count());
     }
 }

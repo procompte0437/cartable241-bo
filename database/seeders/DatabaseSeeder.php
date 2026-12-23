@@ -4,11 +4,11 @@ namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
 
-/** Le répertoire des écoles du Gabon. L'école de démonstration se crée avec « php artisan cartable:demo ». */
+/** Les provinces et villes, puis le répertoire des écoles du Gabon. L'école de démonstration se crée avec « php artisan cartable:demo ». */
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        $this->call(EcolesGabonSeeder::class);
+        $this->call([ReferentielSeeder::class, EcolesGabonSeeder::class]);
     }
 }

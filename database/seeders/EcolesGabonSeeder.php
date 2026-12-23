@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\City;
 use App\Models\School;
 use App\Services\AccountService;
 use Illuminate\Database\Seeder;
@@ -19,6 +20,7 @@ class EcolesGabonSeeder extends Seeder
     {
         $file = fopen(database_path('data/ecoles_gabon.csv'), 'r') ?: throw new RuntimeException('ecoles_gabon.csv introuvable.');
         $known = School::query()->get(['name', 'city'])->mapWithKeys(fn (School $s) => [School::directoryKey($s->name, $s->city) => true])->all();
+        $cities = City::query()->with('province')->get()->mapWithKeys(fn (City $c) => [$c->province->name.'|'.$c->name => $c->id]);
         $now = now();
         $rows = [];
         fgetcsv($file, escape: ''); // titres des colonnes
@@ -30,7 +32,7 @@ class EcolesGabonSeeder extends Seeder
             }
             $known[$key] = true;
             $rows[] = [
-                'name' => $name, 'city' => $city, 'phone' => $phone ?: null,
+                'name' => $name, 'city' => $city, 'city_id' => $cities["$province|$city"] ?? null, 'phone' => $phone ?: null,
                 'note' => "Province : $province. Source : $source.",
                 'year' => AccountService::currentYear(), 'trial_started_at' => $now, 'rev' => 0,
                 'created_at' => $now, 'updated_at' => $now,

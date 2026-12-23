@@ -25,6 +25,7 @@ class AccountController extends Controller
             'school' => ['nullable', 'array'],
             'school.name' => ['nullable', 'string', 'max:80'],
             'school.city' => ['nullable', 'string', 'max:60'],
+            'school.city_id' => ['nullable', 'integer', 'exists:villes,id'],
         ], ['code.confirmed' => 'Les deux codes ne sont pas identiques.', 'name.required' => 'Entrez votre nom.']);
 
         return $this->attempt(function () use ($data) {
@@ -84,7 +85,7 @@ class AccountController extends Controller
 
     public function createSchool(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:80'], 'city' => ['nullable', 'string', 'max:60']]);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80'], 'city' => ['nullable', 'string', 'max:60'], 'city_id' => ['nullable', 'integer', 'exists:villes,id']]);
         $account = $this->account($request);
         $school = $this->accounts->createSchool($account, $data);
 

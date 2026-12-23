@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\FamilyController;
+use App\Http\Controllers\Api\PlaceController;
 use App\Http\Controllers\Api\SchoolController;
 use Illuminate\Support\Facades\Route;
 
@@ -12,6 +13,8 @@ Route::prefix('app')->group(function () {
         Route::post('/login', [AccountController::class, 'login']);
         Route::post('/invite', [AccountController::class, 'checkInvite']);
     });
+
+    Route::get('/places', PlaceController::class)->middleware('throttle:60,1');
 
     Route::middleware('app.account')->group(function () {
         Route::get('/me', [AccountController::class, 'me']);

@@ -112,6 +112,15 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .meter{height:8px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;margin-top:12px}
 .meter i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#F3CE55,#D9A21E)}
 .stack>*+*{margin-top:18px}
+.refs{grid-template-columns:minmax(260px,1fr) minmax(0,2fr);align-items:start}
+.reflist a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;text-decoration:none;font-weight:600}
+.reflist a:hover{background:var(--bg)}
+.reflist a.on{background:var(--ink);color:#fff}
+.reflist small{color:var(--mut);font-weight:500}
+.reflist a.on small{color:#B9CBE4}
+.edit summary{cursor:pointer;color:var(--mut);font-size:13px;font-weight:600;margin-top:2px}
+.edit form{margin-top:8px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .pager{display:flex;gap:6px;justify-content:flex-end;margin-top:16px}
 .pager a,.pager span{padding:7px 12px;border-radius:10px;border:1px solid var(--line);background:#fff;text-decoration:none;font-weight:600;font-size:13px}
 .pager span.on{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -130,7 +139,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   .topbar button{background:none;border:0;color:#fff;padding:6px;cursor:pointer;display:grid}
   .topbar b{font-family:Fraunces,Georgia,serif;font-size:17px}
   main{padding:22px 16px 60px}
-  .g2,.g4{grid-template-columns:1fr}
+  .g2,.g4,.refs{grid-template-columns:1fr}
   .head h1{font-size:26px}
   .hide-sm{display:none}
 }
@@ -156,6 +165,8 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     <a class="nav" href="{{ route('gestion.ecoles', ['statut' => 'expire']) }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Abonnements expirés</a>
     <div class="sect">Configuration</div>
+    <a class="nav {{ request()->routeIs('gestion.referentiels') ? 'on' : '' }}" href="{{ route('gestion.referentiels') }}">
+      <svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Référentiels</a>
     <a class="nav {{ request()->routeIs('gestion.reglages') ? 'on' : '' }}" href="{{ route('gestion.reglages') }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</a>
     <div class="grow"></div>

@@ -8,6 +8,16 @@
     <option value="">Tous les statuts</option>
     @foreach (\App\Http\Controllers\Gestion\ConsoleController::STATUSES as $key => $label)<option value="{{ $key }}" @selected($status === $key)>{{ $label }}</option>@endforeach
   </select>
+  <select name="province" aria-label="Province" onchange="this.form.ville && (this.form.ville.value = ''); this.form.submit()">
+    <option value="">Toutes les provinces</option>
+    @foreach ($places as $p)<option value="{{ $p->id }}" @selected($p->is($province))>{{ $p->name }}</option>@endforeach
+  </select>
+  @if ($province)
+  <select name="ville" aria-label="Ville" onchange="this.form.submit()">
+    <option value="">Toutes les villes</option>
+    @foreach ($province->cities as $c)<option value="{{ $c->id }}" @selected($c->is($city))>{{ $c->name }}</option>@endforeach
+  </select>
+  @endif
   <button class="btn" type="submit">Rechercher</button>
 </form>
 <div class="card" style="padding:4px 8px">
