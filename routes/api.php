@@ -27,6 +27,9 @@ Route::prefix('app')->group(function () {
             Route::post('/account/delete', [AccountController::class, 'destroy']);
         });
 
+        // Relevé en arrière-plan par le téléphone des parents.
+        Route::get('/alerts', [FamilyController::class, 'alerts']);
+
         // Parents et élèves.
         Route::prefix('family')->group(function () {
             Route::get('/', [FamilyController::class, 'show']);
@@ -43,6 +46,7 @@ Route::prefix('app')->group(function () {
             });
             Route::middleware('school.staff:direction')->group(function () {
                 Route::post('/', [SchoolController::class, 'update']);
+                Route::post('/year', [SchoolController::class, 'nextYear']);
                 Route::post('/reports', [SchoolController::class, 'reports']);
                 Route::post('/students/{uid}/photo', [SchoolController::class, 'uploadPhoto']);
                 Route::post('/{type}/{uid}/codes', [SchoolController::class, 'renewCodes'])->whereIn('type', ['students', 'staff']);

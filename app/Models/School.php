@@ -21,7 +21,7 @@ class School extends Model
     {
         return [
             'trial_started_at' => 'datetime', 'paid_until' => 'datetime', 'last_sync_at' => 'datetime',
-            'trial_days' => 'integer', 'terms' => 'integer', 'blocked' => 'boolean', 'rev' => 'integer',
+            'trial_days' => 'integer', 'terms' => 'integer', 'term_starts' => 'array', 'blocked' => 'boolean', 'rev' => 'integer',
         ];
     }
 
@@ -59,6 +59,29 @@ class School extends Model
     public function effectiveTrialDays(): int
     {
         return $this->trial_days ?? self::globalTrialDays();
+    }
+
+    /** Premier jour pris en compte pour l'année scolaire. */
+    public function yearStart(): string
+    {
+        return substr($this->year, 0, 4).'-08-01';
+    }
+
+    /** Début de chaque période après la première. Sans réglage : janvier et avril, ou février pour deux semestres. */
+    public function termStarts(): array
+    {
+        $y = (int) substr($this->year, 0, 4) + 1;
+        $saved = (array) $this->term_starts;
+
+        return count($saved) === $this->terms - 1 ? array_values($saved) : ($this->terms === 2 ? ["$y-02-01"] : ["$y-01-01", "$y-04-01"]);
+    }
+
+    /** @return array{string, string|null} premier jour de la période et premier jour de la suivante */
+    public function termRange(int $term): array
+    {
+        $starts = [$this->yearStart(), ...$this->termStarts()];
+
+        return [$starts[$term - 1], $starts[$term] ?? null];
     }
 
     /** Fin d'abonnement si elle est plus loin que la fin d'essai. */
@@ -108,7 +131,7 @@ class School extends Model
     {
         return [
             'id' => $this->id, 'name' => $this->name, 'city' => $this->city, 'cityId' => $this->city_id, 'province' => $this->place?->province?->name, 'provinceId' => $this->place?->province_id, 'phone' => $this->phone,
-            'head' => $this->head, 'year' => $this->year, 'terms' => $this->terms,
+            'head' => $this->head, 'year' => $this->year, 'terms' => $this->terms, 'termStarts' => $this->termStarts(),
             'status' => $this->status(), 'blocked' => $this->blocked,
             'endsAt' => $this->accessEndsAt()->getTimestampMs(), 'daysLeft' => $this->daysLeft(),
         ];

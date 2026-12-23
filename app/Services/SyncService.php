@@ -3,10 +3,14 @@
 namespace App\Services;
 
 use App\Models\Absence;
+use App\Models\Alert;
 use App\Models\Course;
 use App\Models\Evaluation;
+use App\Models\Fee;
 use App\Models\Grade;
+use App\Models\Lesson;
 use App\Models\Notice;
+use App\Models\Payment;
 use App\Models\Remark;
 use App\Models\Report;
 use App\Models\School;
@@ -38,6 +42,7 @@ class SyncService
         'subjects' => Subject::class,
         'staff' => Staff::class,
         'courses' => Course::class,
+        'lessons' => Lesson::class,
         'students' => Student::class,
         'evaluations' => Evaluation::class,
         'grades' => Grade::class,
@@ -45,6 +50,8 @@ class SyncService
         'remarks' => Remark::class,
         'notices' => Notice::class,
         'reports' => Report::class,
+        'fees' => Fee::class,
+        'payments' => Payment::class,
     ];
 
     public const MAX_ROWS = 1000;
@@ -55,13 +62,16 @@ class SyncService
         'subjects' => ['name', 'position'],
         'staff' => ['name', 'phone', 'role', 'invite_code', 'account_id'],
         'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
+        'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at', 'room'],
         'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
-        'evaluations' => ['course_uid', 'term', 'title', 'held_on', 'max', 'weight'],
+        'evaluations' => ['course_uid', 'year', 'term', 'title', 'held_on', 'max', 'weight'],
         'grades' => ['eval_uid', 'student_uid', 'value', 'absent'],
         'absences' => ['student_uid', 'class_uid', 'day', 'slot', 'kind', 'justified', 'reason', 'parent_reason'],
         'remarks' => ['student_uid', 'course_uid', 'term', 'text'],
         'notices' => ['kind', 'audience', 'class_uid', 'title', 'body', 'due_on', 'author_uid', 'author_name', 'sent_at'],
-        'reports' => ['student_uid', 'class_uid', 'term', 'data'],
+        'reports' => ['student_uid', 'class_uid', 'year', 'term', 'data'],
+        'fees' => ['name', 'class_uid', 'student_uid', 'year', 'amount', 'due_on'],
+        'payments' => ['student_uid', 'year', 'amount', 'paid_on', 'method', 'number', 'reference', 'author_uid', 'author_name', 'cancelled', 'cancel_reason', 'cancelled_by'],
     ];
 
     /** @var array{classes: string[], courses: string[], students: string[]}|null portée d'un enseignant, null pour la direction */
@@ -158,11 +168,11 @@ class SyncService
             'staff' => $query->where('uid', $this->me->uid),
             'courses' => $query->where('staff_uid', $this->me->uid),
             'students', 'absences' => $query->whereIn('class_uid', $mine('class_uid')),
-            'evaluations', 'remarks' => $query->whereIn('course_uid', $mine('uid')),
+            'evaluations', 'remarks', 'lessons' => $query->whereIn('course_uid', $mine('uid')),
             'grades' => $query->whereIn('eval_uid', Evaluation::query()->select('uid')->where('school_id', $this->school->id)->whereIn('course_uid', $mine('uid'))),
             'notices' => $query->where(fn ($q) => $q->whereIn('audience', ['all', 'staff'])
                 ->orWhere(fn ($w) => $w->where('audience', 'class')->whereIn('class_uid', $mine('class_uid')))),
-            'reports' => $query->whereRaw('1 = 0'),
+            'reports', 'fees', 'payments' => $query->whereRaw('1 = 0'), // réservés à la direction
         };
     }
 
@@ -198,7 +208,7 @@ class SyncService
     {
         $refs = ['students' => collect(), 'evaluations' => collect()];
         $pick = fn (string $key) => array_values(array_unique(array_filter(array_map(fn ($r) => self::uid($r[$key] ?? null), $rows))));
-        if (in_array($table, ['grades', 'absences', 'remarks'], true)) {
+        if (in_array($table, ['grades', 'absences', 'remarks', 'payments'], true)) {
             $refs['students'] = Student::query()->where('school_id', $this->school->id)->whereIn('uid', $pick('student_uid'))->get(['uid', 'class_uid'])->keyBy('uid');
         }
         if ($table === 'grades') {
@@ -248,12 +258,41 @@ class SyncService
             $values += ['author_uid' => $this->me->uid, 'author_name' => $this->me->name];
         }
 
+        if ($table === 'evaluations' && $record->exists) {
+            unset($values['year']); // une évaluation reste dans l'année où elle a été créée
+        }
+
+        if ($table === 'payments') {
+            if ($deleted) {
+                return false; // un paiement ne disparaît jamais, il s'annule
+            }
+            if ($record->exists && $record->year !== $this->school->year && $values['cancelled'] && ! $record->cancelled) {
+                return false; // année close : le reste à payer a déjà été reporté
+            }
+            if (! $record->exists) {
+                $values['year'] = $this->school->year; // encaissé hors ligne avant le passage d'année : il compte sur la dette reportée
+            }
+            if ($record->exists) { // seule l'annulation peut changer, et elle est définitive
+                $values = $values['cancelled'] && ! $record->cancelled ? ['cancelled' => true, 'cancel_reason' => $values['cancel_reason']] : [];
+            } else {
+                $values += ['author_uid' => $this->me->uid, 'author_name' => $this->me->name];
+            }
+            if ($values['cancelled'] ?? false) {
+                $values['cancelled_by'] = $this->me->name;
+            }
+        }
+
+        $kind = $table === 'absences' && $record->exists && ! $record->deleted ? $record->kind : null;
+
         $record->fill($values);
         $record->deleted = $deleted;
         $record->client_updated_at = $updatedAt;
         $record->rev = ++$this->school->rev;
         $record->save();
 
+        if ($table === 'absences') {
+            app(AlertService::class)->absenceChanged($record, $kind, $deleted ? null : $record->kind);
+        }
         if ($table === 'students' && $deleted) {
             $this->erase($record);
         }
@@ -265,11 +304,21 @@ class SyncService
     private function erase(Student $student): void
     {
         $student->links()->delete();
+        Alert::query()->where('student_id', $student->id)->delete();
         DB::table('photos_eleves')->where('student_id', $student->id)->delete();
         $student->forceFill([
             'last_name' => 'Élève retiré', 'first_name' => null, 'matricule' => null, 'sex' => null, 'birth_date' => null, 'birth_place' => null,
             'parent_code' => null, 'student_code' => null, 'parents' => 0, 'has_account' => false, 'photo_hash' => null,
         ])->save();
+
+        // Les paiements restent dans les comptes de l'école, sans la référence de la famille.
+        foreach (Payment::query()->where('school_id', $this->school->id)->where('student_uid', $student->uid)->whereNotNull('reference')->get() as $row) {
+            $row->forceFill(['reference' => null, 'rev' => ++$this->school->rev])->save();
+        }
+
+        foreach (Fee::query()->where('school_id', $this->school->id)->where('student_uid', $student->uid)->where('deleted', false)->get() as $row) {
+            $row->forceFill(['deleted' => true, 'rev' => ++$this->school->rev])->save();
+        }
 
         $blank = [
             Grade::class => ['value' => null], Absence::class => ['reason' => null, 'parent_reason' => null],
@@ -303,6 +352,10 @@ class SyncService
             return false;
         }
 
+        if ($table === 'payments' && ! $student) {
+            return false;
+        }
+
         if ($this->scope === null) {
             return true;
         }
@@ -327,7 +380,11 @@ class SyncService
         $ref = fn (string $k) => self::uid($r[$k] ?? null);
         $date = fn (string $k) => self::date($r[$k] ?? null);
         $num = fn (string $k, float $min, float $max, float $default) => is_numeric($r[$k] ?? null) ? min($max, max($min, (float) $r[$k])) : $default;
+        $time = fn (string $k) => preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) ($r[$k] ?? '')) ? $r[$k] : null;
         $term = min($this->school->terms, max(1, (int) ($r['term'] ?? 1)));
+
+        $amount = is_numeric($r['amount'] ?? null) && $r['amount'] >= 1 && $r['amount'] <= 100_000_000 ? (int) $r['amount'] : null;
+        $year = preg_match('/^\d{4}-\d{4}$/', (string) ($r['year'] ?? '')) ? $r['year'] : $this->school->year;
 
         $v = match ($table) {
             'classes' => ['name' => $text('name', 40), 'level' => $text('level', 40), 'position' => (int) $num('position', 0, 9999, 0)],
@@ -338,7 +395,8 @@ class SyncService
                 'class_uid' => $ref('class_uid'), 'matricule' => $text('matricule', 30), 'last_name' => $text('last_name', 60), 'first_name' => $text('first_name', 60),
                 'sex' => in_array($r['sex'] ?? null, ['M', 'F'], true) ? $r['sex'] : null, 'birth_date' => $date('birth_date'), 'birth_place' => $text('birth_place', 60),
             ],
-            'evaluations' => ['course_uid' => $ref('course_uid'), 'term' => $term, 'title' => $text('title', 60) ?? 'Devoir', 'held_on' => $date('held_on') ?? now()->format('Y-m-d'), 'max' => $num('max', 1, 100, 20), 'weight' => $num('weight', 0.5, 10, 1)],
+            'lessons' => ['course_uid' => $ref('course_uid'), 'weekday' => in_array($r['weekday'] ?? null, [1, 2, 3, 4, 5, 6]) ? (int) $r['weekday'] : null, 'starts_at' => $time('starts_at'), 'ends_at' => $time('ends_at'), 'room' => $text('room', 30)],
+            'evaluations' => ['course_uid' => $ref('course_uid'), 'year' => $year, 'term' => $term, 'title' => $text('title', 60) ?? 'Devoir', 'held_on' => $date('held_on') ?? now()->format('Y-m-d'), 'max' => $num('max', 1, 100, 20), 'weight' => $num('weight', 0.5, 10, 1)],
             'grades' => [
                 'eval_uid' => $ref('eval_uid'), 'student_uid' => $ref('student_uid'), 'absent' => (bool) ($r['absent'] ?? false),
                 'value' => ! ($r['absent'] ?? false) && is_numeric($r['value'] ?? null) ? round(max(0, (float) $r['value']), 2) : null,
@@ -355,18 +413,29 @@ class SyncService
                 'class_uid' => $ref('class_uid'), 'title' => $text('title', 80), 'body' => $text('body', 2000), 'due_on' => $date('due_on'),
                 'sent_at' => (int) $num('sent_at', 0, now()->getTimestampMs(), now()->getTimestampMs()),
             ],
+            'fees' => ['name' => $text('name', 60), 'class_uid' => $ref('class_uid'), 'student_uid' => $ref('student_uid'), 'year' => $year, 'amount' => $amount, 'due_on' => $date('due_on')],
+            'payments' => [
+                'student_uid' => $ref('student_uid'), 'year' => $year, 'amount' => $amount, 'paid_on' => $date('paid_on'),
+                'method' => in_array($r['method'] ?? null, Payment::METHODS, true) ? $r['method'] : null,
+                'number' => self::uid($r['number'] ?? null, 20), 'reference' => $text('reference', 60),
+                'cancelled' => (bool) ($r['cancelled'] ?? false), 'cancel_reason' => $text('cancel_reason', 200),
+            ],
             default => [],
         };
 
         $required = [
             'classes' => ['name'], 'subjects' => ['name'], 'staff' => ['name'], 'courses' => ['class_uid', 'subject_uid'], 'students' => ['last_name'],
-            'evaluations' => ['course_uid'], 'grades' => ['eval_uid', 'student_uid'], 'absences' => ['student_uid', 'class_uid', 'day', 'slot'],
+            'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at'], 'evaluations' => ['course_uid'], 'grades' => ['eval_uid', 'student_uid'], 'absences' => ['student_uid', 'class_uid', 'day', 'slot'],
             'remarks' => ['student_uid'], 'notices' => ['title'],
+            'fees' => ['name', 'amount'], 'payments' => ['student_uid', 'amount', 'paid_on', 'method', 'number'],
         ][$table] ?? [];
         foreach ($required as $key) {
             if ($v[$key] === null) {
                 return null;
             }
+        }
+        if ($table === 'lessons' && $v['ends_at'] <= $v['starts_at']) {
+            return null;
         }
 
         return $v;

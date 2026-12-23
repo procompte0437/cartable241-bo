@@ -365,4 +365,188 @@ class CartableTest extends TestCase
         $this->delete("/gestion/provinces/{$province->id}")->assertSessionHas('ok');
         $this->assertSame(9, Province::query()->count());
     }
+
+    private function payment(string $uid, string $student, int $amount, array $more = []): array
+    {
+        return $more + ['uid' => $uid, 'student_uid' => $student, 'amount' => $amount, 'paid_on' => '2026-10-05', 'method' => 'especes', 'number' => 'R-'.$uid];
+    }
+
+    public function test_payments_can_only_be_cancelled(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 50000, ['author_name' => 'Pirate'])]])->assertJsonPath('rejected', [])->assertJsonPath('rows.payments.0.author_name', 'Directrice');
+
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'b', 10)]])->assertJsonPath('rows.payments.0.amount', 50000)->assertJsonPath('rows.payments.0.student_uid', 'a');
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 50000, ['deleted' => true])]])->assertJsonCount(1, 'rejected');
+
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 50000, ['cancelled' => true, 'cancel_reason' => 'Erreur'])]])->assertJsonPath('rows.payments.0.cancelled', true)->assertJsonPath('rows.payments.0.cancelled_by', 'Directrice');
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 50000)]])->assertJsonPath('rows.payments.0.cancelled', true)->assertJsonPath('rows.payments.0.cancel_reason', 'Erreur');
+
+        $bad = [$this->payment('p2', 'inconnu', 100), $this->payment('p3', 'a', 0), $this->payment('p4', 'a', -5), ['method' => 'troc'] + $this->payment('p5', 'a', 100)];
+        $this->sync($this->boss, ['payments' => $bad])->assertJsonCount(4, 'rejected');
+        $this->assertDatabaseCount('paiements', 1);
+    }
+
+    public function test_money_is_hidden_from_teachers_students_and_other_families(): void
+    {
+        $prof = $this->setUpSchool();
+        $year = $this->school->year;
+        $this->sync($this->boss, [
+            'fees' => [['uid' => 'f1', 'name' => 'Inscription', 'amount' => 20000], ['uid' => 'f2', 'name' => 'Tranche 6e', 'class_uid' => 'k6', 'amount' => 90000], ['uid' => 'f3', 'name' => 'Tranche 5e', 'class_uid' => 'k5', 'amount' => 80000], ['uid' => 'f4', 'name' => 'Ancienne', 'amount' => 1, 'year' => '2020-2021']],
+            'payments' => [$this->payment('pa', 'a', 30000), $this->payment('pb', 'b', 77777), $this->payment('pc', 'a', 5000, ['cancelled' => true])],
+        ])->assertJsonPath('rejected', [])->assertJsonPath('rows.fees.0.year', $year);
+
+        $seen = $this->sync($prof, ['fees' => [['uid' => 'f1', 'name' => 'x', 'amount' => 1]], 'payments' => [$this->payment('px', 'a', 1)]])->assertJsonCount(2, 'rejected');
+        $this->assertSame([[], []], [$seen->json('rows.fees'), $seen->json('rows.payments')]);
+
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $child = $this->register('060000004', 'Élève', ['invite' => $this->student('a')->student_code]);
+        $fees = $this->api($parent, 'GET', '/family')->json('children.0.fees');
+        $this->assertEqualsCanonicalizing(['Inscription', 'Tranche 6e'], array_column($fees['lines'], 'name'));
+        $this->assertSame([30000], array_column($fees['payments'], 'amount'));
+        $this->assertNull($this->api($child, 'GET', '/family')->json('children.0.fees'));
+    }
+
+    public function test_payments_stay_in_the_books_when_a_student_leaves(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 50000, ['reference' => 'AM-123'])]]);
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'deleted' => true, 'last_name' => 'Abessole']]])->assertJsonPath('rejected', []);
+        $this->assertDatabaseHas('paiements', ['uid' => 'p1', 'amount' => 50000, 'reference' => null, 'deleted' => false]);
+    }
+
+    private function absence(string $day, string $student, string $kind = 'absence', bool $justified = false): array
+    {
+        return ['uid' => "$day.M.$student", 'student_uid' => $student, 'class_uid' => 'k6', 'day' => $day, 'slot' => 'M', 'kind' => $kind, 'justified' => $justified];
+    }
+
+    public function test_reports_count_the_absences_of_their_term_and_the_year_so_far(): void
+    {
+        $this->setUpSchool();
+        $y = (int) substr($this->school->year, 0, 4);
+        $n = $y + 1;
+        $this->sync($this->boss, ['absences' => [
+            $this->absence("$y-06-10", 'a'), // année précédente
+            $this->absence("$y-10-05", 'a'), $this->absence("$y-10-06", 'a', 'absence', true), $this->absence("$y-10-07", 'a', 'retard'),
+            $this->absence("$n-01-01", 'a'), $this->absence("$n-04-01", 'a', 'retard'),
+        ]])->assertJsonPath('rejected', []);
+        $of = fn (int $term) => $this->api($this->boss, 'POST', "/schools/{$this->school->id}/reports", ['class' => 'k6', 'term' => $term, 'action' => 'preview'])->json('reports.0.absences');
+
+        $this->assertSame(['total' => 2, 'unjustified' => 1, 'late' => 1, 'year' => ['total' => 2, 'unjustified' => 1, 'late' => 1]], $of(1));
+        $this->assertSame(['total' => 1, 'unjustified' => 1, 'late' => 0, 'year' => ['total' => 3, 'unjustified' => 2, 'late' => 1]], $of(2));
+        $this->assertSame(['total' => 0, 'unjustified' => 0, 'late' => 1, 'year' => ['total' => 3, 'unjustified' => 2, 'late' => 2]], $of(3));
+
+        $settings = ['name' => 'École Test', 'year' => $this->school->year, 'terms' => 3];
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}", $settings + ['term_starts' => ["$n-03-01", "$n-02-01"]])->assertStatus(422);
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}", $settings + ['term_starts' => ["$y-10-06", "$n-03-15"]])->assertOk()->assertJsonPath('account.spaces.0.school.termStarts.0', "$y-10-06");
+        $this->assertSame(1, $of(1)['total'], 'le 6 octobre passe au 2e trimestre');
+    }
+
+    public function test_the_timetable_reaches_teachers_and_families(): void
+    {
+        $prof = $this->setUpSchool();
+        $lesson = fn (string $uid, string $course, string $from, string $to) => ['uid' => $uid, 'course_uid' => $course, 'weekday' => 1, 'starts_at' => $from, 'ends_at' => $to, 'room' => 'S1'];
+        $this->sync($this->boss, ['lessons' => [$lesson('h1', 'cma', '08:00', '09:00'), $lesson('h2', 'cfr', '09:00', '10:00'), $lesson('h3', 'cfr', '10:00', '09:00')]])->assertJsonPath('rejected.0.uid', 'h3');
+        $this->assertSame(['h1'], array_column($this->sync($prof)->json('rows.lessons'), 'uid'));
+        $this->sync($prof, ['lessons' => [$lesson('h1', 'cma', '11:00', '12:00')]])->assertJsonPath('rejected.0.uid', 'h1');
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $this->assertSame(['h1', 'h2'], array_column($this->api($parent, 'GET', '/family')->json('children.0.lessons'), 'uid'));
+    }
+
+    public function test_the_next_year_moves_students_and_keeps_the_past(): void
+    {
+        $prof = $this->setUpSchool();
+        $year = $this->school->year;
+        $n = (int) substr($year, 5);
+        $this->sync($this->boss, $this->eval('v1', 'cma', ['a' => 12, 'b' => 8]) + [
+            'remarks' => [['uid' => '1._.a', 'student_uid' => 'a', 'term' => 1, 'text' => 'Bien']],
+            'fees' => [['uid' => 'f1', 'name' => 'Inscription', 'amount' => 50000, 'due_on' => "$n-01-10"]],
+            'payments' => [$this->payment('p1', 'a', 20000), $this->payment('p2', 'b', 60000), $this->payment('p3', 'c', 50000)],
+        ])->assertJsonPath('rejected', []);
+        $reports = "/schools/{$this->school->id}/reports";
+        $this->api($this->boss, 'POST', $reports, ['class' => 'k6', 'term' => 1, 'action' => 'publish'])->assertOk();
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+
+        $path = "/schools/{$this->school->id}/year";
+        $moves = ['a' => 'k5', 'b' => 'k6', 'c' => 'out'];
+        $this->api($prof, 'POST', $path, ['from' => $year, 'moves' => $moves])->assertStatus(403);
+        $this->api($this->boss, 'POST', $path, ['from' => $year, 'moves' => $moves])->assertStatus(422); // z n'a pas de décision
+        $this->assertSame($year, $this->school->fresh()->year);
+        $this->api($this->boss, 'POST', $path, ['from' => $year, 'moves' => $moves + ['z' => 'out'], 'copy_fees' => true])->assertOk()->assertJsonPath('account.spaces.0.school.year', $n.'-'.($n + 1));
+        $this->api($this->boss, 'POST', $path, ['from' => $year, 'moves' => $moves + ['z' => 'out']])->assertStatus(422); // pas deux fois
+
+        $this->assertSame(['k5', 'k6', null], [$this->student('a')->class_uid, $this->student('b')->class_uid, $this->student('c')->class_uid]);
+        $child = $this->api($parent, 'GET', '/family')->json('children.0');
+        $this->assertSame([$year], array_column($child['reports'], 'year'), 'l\'ancien bulletin reste lisible');
+        $this->assertSame([], $child['evaluations']);
+        $this->assertEqualsCanonicalizing([30000, 50000], array_column($child['fees']['lines'], 'amount'), 'le reste dû suit l\'élève');
+        $rows = $this->sync($this->boss)->json('rows');
+        $this->assertSame([10000], array_values(array_column(array_filter($rows['payments'], fn ($p) => $p['method'] === 'remise'), 'amount')), 'le trop-perçu est rendu en avance');
+        $this->assertSame([], $rows['remarks']);
+
+        // Un paiement envoyé en retard compte sur la dette reportée ; ceux de l'année close ne s'annulent plus.
+        $this->sync($this->boss, ['payments' => [$this->payment('p9', 'a', 5000, ['year' => $year])]])->assertJsonPath('rejected', []);
+        $this->assertSame([5000], array_column($this->api($parent, 'GET', '/family')->json('children.0.fees.payments'), 'amount'));
+        $this->sync($this->boss, ['payments' => [$this->payment('p1', 'a', 20000, ['year' => $year, 'cancelled' => true])]])->assertJsonPath('rejected.0.uid', 'p1');
+
+        // La nouvelle année a son propre 1er trimestre : le redoublant repart à zéro, l'ancien bulletin ne bouge pas.
+        $this->assertNull($this->api($this->boss, 'POST', $reports, ['class' => 'k6', 'term' => 1, 'action' => 'preview'])->json('reports.0.avg'));
+        $this->sync($this->boss, $this->eval('v9', 'cma', ['b' => 15]));
+        $this->api($this->boss, 'POST', $reports, ['class' => 'k6', 'term' => 1, 'action' => 'publish'])->assertJsonPath('published', 1);
+        $mine = array_values(array_filter($this->sync($this->boss)->json('rows.reports'), fn ($r) => $r['student_uid'] === 'b'));
+        $this->assertEqualsCanonicalizing([8, 15], array_map(fn ($r) => $r['data']['avg'], $mine));
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}", ['name' => 'École Test', 'year' => $year, 'terms' => 3])->assertStatus(422);
+    }
+
+    public function test_parents_are_alerted_of_each_absence(): void
+    {
+        $prof = $this->setUpSchool();
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $pupil = $this->register('060000004', 'Élève', ['invite' => $this->student('a')->student_code]);
+        $other = $this->register('060000005', 'Autre', ['invite' => $this->student('b')->parent_code]);
+        $clock = now()->getTimestampMs();
+        $mark = function (string $kind, bool $deleted = false, ?string $day = null) use ($prof, &$clock) {
+            $day ??= now()->format('Y-m-d');
+            $this->sync($prof, ['absences' => [['uid' => "$day.M.a", 'student_uid' => 'a', 'class_uid' => 'k6', 'day' => $day, 'slot' => 'M', 'kind' => $kind, 'deleted' => $deleted, 'updatedAt' => ++$clock]]])->assertJsonPath('rejected', []);
+        };
+        $read = fn (string $who, int $after) => $this->api($who, 'GET', "/alerts?after=$after")->assertOk();
+
+        $this->api($parent, 'GET', '/alerts')->assertOk()->assertExactJson(['alerts' => [], 'last' => 0]);
+
+        // Erreur corrigée avant que le parent la reçoive : aucune alerte.
+        $mark('absence');
+        $mark('absence', true);
+        $this->assertSame([], $read($parent, 0)->json('alerts'));
+
+        $mark('absence');
+        $res = $read($parent, 0)->assertJsonCount(1, 'alerts')->assertJsonPath('alerts.0.title', 'Absence signalée');
+        $this->assertStringContainsString('Abessole (6e)', $res->json('alerts.0.body'));
+        $this->assertStringContainsString('matin', $res->json('alerts.0.body'));
+        $this->assertSame([], $read($pupil, 0)->json('alerts'));
+        $this->assertSame([], $read($other, 0)->json('alerts'));
+
+        // Même absence renvoyée : pas de doublon. Changée ou retirée ensuite : correction.
+        $last = $res->json('last');
+        $mark('absence');
+        $this->assertSame([], $read($parent, $last)->json('alerts'));
+        $mark('retard');
+        $last = $read($parent, $last)->assertJsonPath('alerts.0.title', 'Correction : retard signalé')->json('last');
+        $mark('retard', true);
+        $last = $read($parent, $last)->assertJsonPath('alerts.0.title', 'Correction : élève présent')->json('last');
+        $mark('absence');
+        $last = $read($parent, $last)->assertJsonPath('alerts.0.title', 'Absence signalée')->json('last');
+        $mark('absence', true);
+        $mark('absence');
+        $this->assertSame([], $read($parent, $last)->json('alerts'), 'le parent sait déjà');
+
+        // Un vieil appel n'alarme plus ; un nouveau téléphone n'annonce pas le passé.
+        $mark('absence', false, now()->subDays(20)->format('Y-m-d'));
+        $this->assertSame([], $read($parent, $last)->json('alerts'));
+        $this->api($parent, 'GET', '/alerts')->assertExactJson(['alerts' => [], 'last' => $last]);
+
+        $this->flushHeaders()->getJson('/api/app/alerts')->assertUnauthorized();
+    }
 }

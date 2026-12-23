@@ -6,12 +6,17 @@ use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\City;
 use App\Models\Course;
+use App\Models\Evaluation;
+use App\Models\Fee;
+use App\Models\Payment;
+use App\Models\Report;
 use App\Models\School;
 use App\Models\Staff;
 use App\Models\Student;
 use App\Services\AccountService;
 use App\Services\ReportService;
 use App\Services\SyncService;
+use App\Services\YearService;
 use App\Support\Thumbnail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -47,10 +52,43 @@ class SchoolController extends Controller
             'head' => ['nullable', 'string', 'max:60'],
             'year' => ['required', 'regex:/^\d{4}-\d{4}$/'],
             'terms' => ['required', 'in:2,3'],
-        ], ['year.regex' => 'L\'année doit s\'écrire 2026-2027.']);
-        $this->school($request)->update(City::fields($data) + $data);
+            'term_starts' => ['nullable', 'array'],
+            'term_starts.*' => ['required', 'date_format:Y-m-d'],
+        ], ['year.regex' => 'L\'année doit s\'écrire 2026-2027.', 'term_starts.*' => 'Indiquez le début de chaque période.']);
+        $school = $this->school($request);
+        if ($data['year'] !== $school->year) {
+            $used = collect([Evaluation::class, Report::class, Fee::class, Payment::class])
+                ->contains(fn ($m) => $m::query()->where('school_id', $school->id)->where('year', $school->year)->where('deleted', false)->exists());
+            abort_if($used, 422, 'Cette année a déjà des notes ou des frais. Utilisez « Passage d\'année ».');
+        }
+        if (isset($data['term_starts'])) {
+            $first = (int) substr($data['year'], 0, 4);
+            $all = [$first.'-08-01', ...array_values($data['term_starts']), ($first + 1).'-08-01'];
+            $sorted = array_values(array_unique($all));
+            sort($sorted);
+            abort_if(count($data['term_starts']) !== $data['terms'] - 1 || $sorted !== $all, 422, 'Les dates des périodes doivent se suivre, dans l\'année '.$data['year'].'.');
+        } elseif ((int) $data['terms'] !== $school->terms || $data['year'] !== $school->year) {
+            $data['term_starts'] = null;
+        } else {
+            unset($data['term_starts']);
+        }
+        $school->update(City::fields($data) + $data);
 
         return response()->json(['account' => $accounts->payload($this->account($request))]);
+    }
+
+    /** Passage à l'année suivante, avec la nouvelle classe de chaque élève. */
+    public function nextYear(Request $request, YearService $years, AccountService $accounts): JsonResponse
+    {
+        $data = $request->validate([
+            'from' => ['required', 'string', 'max:9'],
+            'moves' => ['present', 'array'],
+            'moves.*' => ['required', 'string', 'max:40'],
+            'copy_fees' => ['boolean'],
+        ]);
+        $years->next($this->school($request), $data['from'], $data['moves'], (bool) ($data['copy_fees'] ?? false));
+
+        return response()->json(['account' => $accounts->payload($this->account($request)->fresh())]);
     }
 
     /** Aperçu, publication ou retrait des bulletins d'une classe. */

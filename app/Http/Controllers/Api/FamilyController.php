@@ -8,6 +8,7 @@ use App\Models\Account;
 use App\Models\School;
 use App\Models\StudentLink;
 use App\Services\AccountService;
+use App\Services\AlertService;
 use App\Services\FamilyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,6 +26,14 @@ class FamilyController extends Controller
         $account->forceFill(['last_sync_at' => now()])->save();
 
         return response()->json(['children' => $this->family->snapshot($account), 'account' => $this->accounts->payload($account)]);
+    }
+
+    /** Absences à annoncer sur le téléphone, même quand l'application est fermée. */
+    public function alerts(Request $request, AlertService $alerts): JsonResponse
+    {
+        $data = $request->validate(['after' => ['nullable', 'integer', 'min:0']]);
+
+        return response()->json($alerts->since($this->account($request), isset($data['after']) ? (int) $data['after'] : null));
     }
 
     /** Un parent explique une absence ; c'est la direction qui la justifie ensuite. */

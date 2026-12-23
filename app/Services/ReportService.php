@@ -60,7 +60,7 @@ class ReportService
 
         $remarks = Remark::query()->where('school_id', $school->id)->where('term', $term)->where('deleted', false)
             ->whereIn('student_uid', $uids)->get()->keyBy(fn (Remark $r) => ($r->course_uid ?? '_').'.'.$r->student_uid);
-        $absences = $this->absences($school, $uids);
+        $absences = $this->absences($school, $uids, $term);
 
         return $students->map(function (Student $s) use ($school, $class, $term, $courses, $subjects, $staff, $averages, $general, $ranks, $scored, $annual, $annualRanks, $remarks, $absences, $students) {
             $lines = [];
@@ -91,7 +91,7 @@ class ReportService
                 'classAvg' => self::mean($scored), 'min' => $scored ? min($scored) : null, 'max' => $scored ? max($scored) : null,
                 'annual' => $annual[$s->uid] ?? null, 'annualRank' => $annualRanks[$s->uid] ?? null,
                 'mention' => self::mention($general[$s->uid]),
-                'absences' => $absences[$s->uid] ?? ['total' => 0, 'unjustified' => 0, 'late' => 0],
+                'absences' => $absences[$s->uid],
                 'remark' => $remarks->get('_.'.$s->uid)?->text,
             ];
         })->all();
@@ -109,7 +109,8 @@ class ReportService
                 if ($data['avg'] === null) {
                     continue; // aucune note : pas de bulletin vide
                 }
-                Report::query()->updateOrCreate(['school_id' => $locked->id, 'uid' => $term.'.'.$data['uid']], [
+                Report::query()->updateOrCreate(['school_id' => $locked->id, 'uid' => $locked->year.'.'.$term.'.'.$data['uid']], [
+                    'year' => $locked->year,
                     'student_uid' => $data['uid'], 'class_uid' => $classUid, 'term' => $term, 'data' => $data + ['publishedAt' => $now],
                     'deleted' => false, 'client_updated_at' => $now, 'rev' => ++$locked->rev,
                 ]);
@@ -132,7 +133,7 @@ class ReportService
 
     private function withdraw(School $locked, string $classUid, int $term): void
     {
-        foreach (Report::query()->where('school_id', $locked->id)->where('class_uid', $classUid)->where('term', $term)->where('deleted', false)->get() as $report) {
+        foreach (Report::query()->where('school_id', $locked->id)->where('year', $locked->year)->where('class_uid', $classUid)->where('term', $term)->where('deleted', false)->get() as $report) {
             $report->forceFill(['deleted' => true, 'rev' => ++$locked->rev])->save();
         }
     }
@@ -141,7 +142,7 @@ class ReportService
     private function averages(School $school, $courses, array $uids, int $term): array
     {
         $evals = Evaluation::query()->where('school_id', $school->id)->whereIn('course_uid', $courses->pluck('uid'))
-            ->where('term', $term)->where('deleted', false)->get()->keyBy('uid');
+            ->where('year', $school->year)->where('term', $term)->where('deleted', false)->get()->keyBy('uid');
         $sums = [];
         Grade::query()->where('school_id', $school->id)->whereIn('eval_uid', $evals->keys())->whereIn('student_uid', $uids)
             ->where('deleted', false)->where('absent', false)->whereNotNull('value')->get()
@@ -182,18 +183,26 @@ class ReportService
         return $out;
     }
 
-    /** Absences de l'année scolaire en cours. */
-    private function absences(School $school, array $uids): array
+    /** Absences et retards de la période, avec le cumul depuis la rentrée dans « year ». */
+    private function absences(School $school, array $uids, int $term): array
     {
-        $out = [];
-        Absence::query()->where('school_id', $school->id)->whereIn('student_uid', $uids)->where('deleted', false)->get()
-            ->each(function (Absence $a) use (&$out) {
-                $out[$a->student_uid] ??= ['total' => 0, 'unjustified' => 0, 'late' => 0];
-                if ($a->kind === 'retard') {
-                    $out[$a->student_uid]['late']++;
-                } else {
-                    $out[$a->student_uid]['total']++;
-                    $out[$a->student_uid]['unjustified'] += $a->justified ? 0 : 1;
+        [$from, $until] = $school->termRange($term);
+        $none = ['total' => 0, 'unjustified' => 0, 'late' => 0];
+        $out = array_fill_keys($uids, $none + ['year' => $none]);
+        Absence::query()->where('school_id', $school->id)->whereIn('student_uid', $uids)->where('deleted', false)
+            ->where('day', '>=', $school->yearStart())->when($until, fn ($q) => $q->where('day', '<', $until))->get()
+            ->each(function (Absence $a) use (&$out, $from) {
+                $add = function (array &$sum) use ($a) {
+                    if ($a->kind === 'retard') {
+                        $sum['late']++;
+                    } else {
+                        $sum['total']++;
+                        $sum['unjustified'] += $a->justified ? 0 : 1;
+                    }
+                };
+                $add($out[$a->student_uid]['year']);
+                if ($a->day >= $from) {
+                    $add($out[$a->student_uid]);
                 }
             });
 
