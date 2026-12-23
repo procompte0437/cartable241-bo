@@ -105,7 +105,7 @@ class AccountService
                 foreach ($codes as $code) {
                     $this->join($account, $code);
                 }
-            } elseif (trim((string) ($data['school']['name'] ?? '')) !== '') {
+            } elseif (! empty($data['school']['id']) || trim((string) ($data['school']['name'] ?? '')) !== '') {
                 $this->createSchool($account, $data['school']);
             } else {
                 throw new RuntimeException('Entrez le code remis par l\'école, ou le nom de votre établissement.');
@@ -165,8 +165,6 @@ class AccountService
 
     public function createSchool(Account $account, array $data): School
     {
-        $name = Str::limit(trim($data['name']), 80, '');
-        $place = City::fields($data);
         $fields = [
             'owner_id' => $account->id,
             'head' => $account->name,
@@ -176,24 +174,38 @@ class AccountService
             'trial_started_at' => now(),
             'rev' => 1,
         ];
-        $school = $this->claimFromDirectory($name, $place['city'], $fields) ?? School::query()->create(['name' => $name] + $place + $fields);
-        Staff::query()->create([
-            'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account->id, 'name' => $account->name,
-            'phone' => $account->phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,
-        ]);
 
-        return $school;
+        return DB::transaction(function () use ($account, $data, $fields) {
+            $school = empty($data['id']) ? $this->schoolByName($data, $fields) : $this->claim((int) $data['id'], $fields);
+            Staff::query()->create([
+                'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account->id, 'name' => $account->name,
+                'phone' => $account->phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,
+            ]);
+
+            return $school;
+        });
     }
 
-    /** L'école est déjà au répertoire : la direction reprend sa fiche au lieu d'en créer une seconde. */
-    private function claimFromDirectory(string $name, ?string $city, array $fields): ?School
+    /** École choisie dans la liste : la direction reprend sa fiche du répertoire. */
+    private function claim(int $id, array $fields): School
     {
-        $free = School::query()->whereNull('owner_id')->where('rev', 0)->where('blocked', false);
-        $match = (clone $free)->get(['id', 'name', 'city'])
-            ->first(fn (School $s) => School::directoryKey($s->name, $s->city) === School::directoryKey($name, $city));
+        // Condition vérifiée à l'écriture : deux inscriptions simultanées ne prennent pas la même fiche.
+        if (School::query()->whereKey($id)->whereNull('owner_id')->where('rev', 0)->where('blocked', false)->update($fields) !== 1) {
+            throw new RuntimeException('Cet établissement a déjà son espace. Demandez un code à sa direction.');
+        }
 
-        // La condition est revérifiée à l'écriture : deux inscriptions simultanées ne prennent pas la même fiche.
-        return $match && $free->whereKey($match->id)->update($fields) === 1 ? $match->fresh() : null;
+        return School::query()->findOrFail($id);
+    }
+
+    /** Nom écrit à la main : s'il existe déjà dans cette ville, on reprend sa fiche ; sinon on crée l'école. */
+    private function schoolByName(array $data, array $fields): School
+    {
+        $name = Str::limit(trim($data['name']), 80, '');
+        $place = City::fields($data);
+        $key = School::directoryKey($name, $place['city']);
+        $same = School::query()->orderBy('id')->get(['id', 'name', 'city'])->first(fn (School $s) => School::directoryKey($s->name, $s->city) === $key);
+
+        return $same ? $this->claim($same->id, $fields) : School::query()->create(['name' => $name] + $place + $fields);
     }
 
     /**

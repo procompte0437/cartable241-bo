@@ -25,6 +25,7 @@ class AccountController extends Controller
             'invites' => ['nullable', 'array', 'max:10'],
             'invites.*' => ['string', 'max:20'],
             'school' => ['nullable', 'array'],
+            'school.id' => ['nullable', 'integer'],
             'school.name' => ['nullable', 'string', 'max:80'],
             'school.city' => ['nullable', 'string', 'max:60'],
             'school.city_id' => ['nullable', 'integer', 'exists:villes,id'],
@@ -87,11 +88,10 @@ class AccountController extends Controller
 
     public function createSchool(Request $request): JsonResponse
     {
-        $data = $request->validate(['name' => ['required', 'string', 'max:80'], 'city' => ['nullable', 'string', 'max:60'], 'city_id' => ['nullable', 'integer', 'exists:villes,id']]);
+        $data = $request->validate(['id' => ['nullable', 'integer'], 'name' => ['nullable', 'required_without:id', 'string', 'max:80'], 'city' => ['nullable', 'string', 'max:60'], 'city_id' => ['nullable', 'integer', 'exists:villes,id']]);
         $account = $this->account($request);
-        $school = $this->accounts->createSchool($account, $data);
 
-        return $this->done($account, ['space' => 's'.$school->id]);
+        return $this->attempt(fn () => $this->done($account, ['space' => 's'.$this->accounts->createSchool($account, $data)->id]));
     }
 
     public function profile(Request $request): JsonResponse

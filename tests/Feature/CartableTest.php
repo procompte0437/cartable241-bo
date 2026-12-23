@@ -338,8 +338,38 @@ class CartableTest extends TestCase
         $this->assertSame('essai', $entry->refresh()->status());
         $this->assertSame(1, $entry->staff()->count());
 
-        $this->register('060000078', 'Autre', ['school' => ['name' => 'Lycée National Léon Mba', 'city' => 'Libreville']]);
-        $this->assertSame($count + 1, School::query()->count()); // une fiche prise ne se reprend pas
+        // Une école déjà ouverte ne se reprend pas et ne se crée pas en double.
+        $other = ['phone' => '060000078', 'name' => 'Autre', 'code' => '241241', 'code_confirmation' => '241241'];
+        $this->postJson('/api/app/register', $other + ['school' => ['name' => 'Lycée National Léon Mba', 'city' => 'Libreville']])->assertStatus(422);
+        $this->postJson('/api/app/register', $other + ['school' => ['id' => $entry->id]])->assertStatus(422);
+        $this->assertFalse(Account::query()->where('phone', '060000078')->exists());
+        $this->assertSame($count, School::query()->count());
+    }
+
+    public function test_a_school_is_picked_from_the_list(): void
+    {
+        $this->seed();
+        $city = City::query()->where('name', 'Port-Gentil')->firstOrFail();
+        $list = fn () => collect($this->getJson('/api/app/places/schools')->assertOk()->json('schools'))->where('cityId', $city->id);
+        $this->assertGreaterThan(10, $list()->count());
+        $pick = $list()->first();
+        $this->assertFalse($pick['taken']);
+        $count = School::query()->count();
+
+        foreach (range(1, 20) as $i) {
+            $list(); // parcourir les villes ne doit pas bloquer l'inscription qui suit
+        }
+        $token = $this->register('060000077', 'Proviseur', ['school' => ['id' => $pick['id']]]);
+        $this->assertSame($count, School::query()->count());
+        $this->assertSame($pick['name'], $this->api($token, 'GET', '/me')->json('account.spaces.0.school.name'));
+        $this->assertTrue($list()->firstWhere('id', $pick['id'])['taken']);
+
+        // Absente de la liste : elle est créée, puis apparaît comme prise.
+        $this->api($token, 'POST', '/schools', ['name' => 'École Toute Neuve', 'city_id' => $city->id])->assertOk();
+        $this->assertSame($count + 1, School::query()->count());
+        $this->assertTrue($list()->firstWhere('name', 'École Toute Neuve')['taken']);
+        $this->api($token, 'POST', '/schools', ['id' => $pick['id']])->assertStatus(422);
+        $this->api($token, 'POST', '/schools', [])->assertStatus(422);
     }
 
     public function test_provinces_and_cities_feed_the_school_form(): void

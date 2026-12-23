@@ -7,20 +7,22 @@ use App\Http\Controllers\Api\SchoolController;
 use Illuminate\Support\Facades\Route;
 
 // Application mobile : comptes par téléphone + code, données synchronisées.
+// Chaque limite a son nom : sans lui, Laravel les compte toutes ensemble pour une même connexion.
 Route::prefix('app')->group(function () {
-    Route::middleware('throttle:15,1')->group(function () {
+    Route::middleware('throttle:15,1,connexion')->group(function () {
         Route::post('/register', [AccountController::class, 'register']);
         Route::post('/login', [AccountController::class, 'login']);
         Route::post('/invite', [AccountController::class, 'checkInvite']);
     });
 
-    Route::get('/places', PlaceController::class)->middleware('throttle:60,1');
+    Route::get('/places', PlaceController::class)->middleware('throttle:60,1,listes');
+    Route::get('/places/schools', [PlaceController::class, 'schools'])->middleware('throttle:60,1,listes');
 
     Route::middleware('app.account')->group(function () {
         Route::get('/me', [AccountController::class, 'me']);
         Route::post('/profile', [AccountController::class, 'profile']);
         Route::post('/logout', [AccountController::class, 'logout']);
-        Route::middleware('throttle:10,1')->group(function () {
+        Route::middleware('throttle:10,1,compte')->group(function () {
             Route::post('/join', [AccountController::class, 'join']);
             Route::post('/schools', [AccountController::class, 'createSchool']);
             Route::post('/code', [AccountController::class, 'changeCode']);
