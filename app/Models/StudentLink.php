@@ -9,7 +9,12 @@ class StudentLink extends Model
 {
     protected $table = 'liens_eleves';
 
-    protected $fillable = ['account_id', 'student_id', 'relation'];
+    protected $fillable = ['account_id', 'student_id', 'relation', 'auto'];
+
+    protected function casts(): array
+    {
+        return ['auto' => 'boolean'];
+    }
 
     public function student(): BelongsTo
     {

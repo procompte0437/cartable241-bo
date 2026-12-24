@@ -18,6 +18,7 @@ use App\Services\AccountService;
 use App\Services\GradeLockService;
 use App\Services\ImageService;
 use App\Services\ReportService;
+use App\Services\SiblingService;
 use App\Services\StudentPhotoService;
 use App\Services\SyncService;
 use App\Services\YearService;
@@ -119,6 +120,11 @@ class SchoolController extends Controller
             $locked = School::query()->lockForUpdate()->findOrFail($school);
             if ($type === 'students') {
                 $record = Student::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
+                // Le code d'un frère ou d'une sœur ouvre aussi cet élève : toute la famille change de code parent.
+                foreach (app(SiblingService::class)->family($record)->where('id', '!=', $record->id) as $sibling) {
+                    $sibling->links()->where('relation', 'parent')->delete();
+                    $sibling->forceFill(['parent_code' => AccountService::inviteCode('P'), 'parents' => 0, 'rev' => ++$locked->rev])->save();
+                }
                 $record->links()->delete();
                 $record->forceFill(['parent_code' => AccountService::inviteCode('P'), 'student_code' => AccountService::inviteCode('S'), 'parents' => 0, 'has_account' => false]);
             } elseif ($type === 'classes') {

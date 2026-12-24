@@ -120,6 +120,79 @@ class CartableTest extends TestCase
         $this->assertCount(3, $this->api($token, 'GET', '/family')->json('children'));
     }
 
+    /** @return array<int, string> les élèves que voit ce parent */
+    private function childrenOf(string $token): array
+    {
+        return collect($this->api($token, 'GET', '/family')->assertOk()->json('children'))->pluck('name')->sort()->values()->all();
+    }
+
+    public function test_one_parent_code_opens_all_the_siblings(): void
+    {
+        $prof = $this->setUpSchool();
+        $row = fn (string $uid, string $class, string $name, ?string $phone) => ['uid' => $uid, 'class_uid' => $class, 'last_name' => $name, 'parent_name' => 'Mme Abessole', 'parent_phone' => $phone];
+        $this->sync($this->boss, ['students' => [$row('a', 'k6', 'Abessole', '077 12 34 56'), $row('z', 'k5', 'Zue', '+241 77 12 34 56')]])->assertJsonPath('rejected', []);
+        $a = $this->student('a')->parent_code;
+        $z = $this->student('z')->parent_code;
+
+        $this->postJson('/api/app/invite', ['invite' => $a])->assertOk()->assertJsonPath('children', [['name' => 'Abessole', 'class' => '6e'], ['name' => 'Zue', 'class' => '5e']]);
+        $parent = $this->register('060000003', 'Parent', ['invites' => [$a, $z]]);
+        $this->assertSame(['Abessole', 'Zue'], $this->childrenOf($parent));
+        $this->api($parent, 'POST', '/join', ['invite' => $z])->assertStatus(422);
+        $this->assertSame(1, $this->student('z')->parents);
+
+        // Un enfant inscrit plus tard arrive sans nouveau code.
+        $this->sync($this->boss, ['students' => [$row('n', 'k5', 'Nouveau', '077123456')]]);
+        $this->assertSame(['Abessole', 'Nouveau', 'Zue'], $this->childrenOf($parent));
+
+        // Une ancienne version de l'application ne fait pas perdre le parent.
+        $this->sync($this->boss, ['students' => [['uid' => 'n', 'class_uid' => 'k5', 'last_name' => 'Nouveau']]]);
+        $this->assertSame('077123456', $this->student('n')->parent_phone);
+
+        // Seules la direction et le censeur voient le numéro du parent.
+        $this->assertArrayNotHasKey('parent_phone', $this->sync($prof)->json('rows.students.0'));
+    }
+
+    public function test_correcting_the_parent_phone_removes_the_access_given_by_mistake(): void
+    {
+        $this->setUpSchool();
+        $row = fn (string $uid, string $name, ?string $phone) => ['uid' => $uid, 'class_uid' => 'k6', 'last_name' => $name, 'parent_phone' => $phone];
+        $this->sync($this->boss, ['students' => [$row('a', 'Abessole', '077123456'), $row('b', 'Biyoghe', '077123456'), $row('c', 'Coumba', '077123456')]]);
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $this->assertCount(3, $this->childrenOf($parent));
+
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['students' => [$row('b', 'Biyoghe', '066998877')]]);
+        $this->assertSame(['Abessole', 'Coumba'], $this->childrenOf($parent));
+        $this->assertSame(0, $this->student('b')->parents);
+
+        // L'enfant dont il avait le code quitte l'école : le parent garde les autres.
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['students' => [$row('a', 'Abessole', '077123456') + ['deleted' => true]]]);
+        $this->assertSame(['Coumba'], $this->childrenOf($parent));
+        $this->assertNull($this->student('a')->parent_phone);
+    }
+
+    public function test_renewing_codes_cuts_the_parent_from_the_whole_family(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'class_uid' => 'k6', 'last_name' => 'A', 'parent_phone' => '077123456'], ['uid' => 'b', 'class_uid' => 'k6', 'last_name' => 'B', 'parent_phone' => '077123456']]]);
+        $old = $this->student('b')->parent_code;
+        $parent = $this->register('060000003', 'Parent', ['invite' => $old]);
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}/students/a/codes")->assertOk();
+        $this->assertSame([], $this->childrenOf($parent));
+        $this->postJson('/api/app/invite', ['invite' => $old])->assertStatus(422);
+    }
+
+    public function test_the_same_parent_phone_never_links_two_schools(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'class_uid' => 'k6', 'last_name' => 'Abessole', 'parent_phone' => '077123456']]]);
+        $other = $this->school->replicate();
+        $other->forceFill(['name' => 'Autre école'])->save();
+        Student::query()->create(['school_id' => $other->id, 'uid' => 'x', 'last_name' => 'Ailleurs', 'parent_phone' => '077123456', 'parent_key' => '77123456', 'parent_code' => 'PAAAAAAAA', 'client_updated_at' => 1, 'rev' => 1]);
+        $this->assertSame(['Ailleurs'], $this->childrenOf($this->register('060000003', 'Parent', ['invite' => 'PAAAAAAAA'])));
+    }
+
     public function test_login_is_locked_after_repeated_failures(): void
     {
         for ($i = 0; $i < 8; $i++) {

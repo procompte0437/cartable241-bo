@@ -43,7 +43,7 @@ class DemoSchool
             $staff = ['M. Nguema' => 't1', 'Mme Mintsa' => 't2', 'M. Ondo' => 't3', 'Mme Bouanga' => 't4', 'M. Mabika' => 't5', 'Mme Essono' => 't6', 'M. Ndoutoume' => 't7'];
             $names = [
                 ['Mba', 'Aïcha', 'F'], ['Ndong', 'Kevin', 'M'], ['Obiang', 'Grâce', 'F'], ['Moussavou', 'Yann', 'M'], ['Nzé', 'Prisca', 'F'], ['Koumba', 'Junior', 'M'], ['Boussougou', 'Ornella', 'F'], ['Ella', 'Brice', 'M'], ['Mouele', 'Divine', 'F'], ['Biyoghe', 'Marc', 'M'],
-                ['Nzamba', 'Carine', 'F'], ['Ovono', 'Steeve', 'M'], ['Mihindou', 'Laure', 'F'], ['Essono', 'Patrick', 'M'], ['Ngoma', 'Sarah', 'F'], ['Mabika', 'Hugues', 'M'], ['Bekale', 'Nadège', 'F'], ['Tchibinda', 'Loïc', 'M'], ['Allogo', 'Merveille', 'F'], ['Nkoghe', 'Cédric', 'M'],
+                ['Mba', 'Carine', 'F'], ['Ovono', 'Steeve', 'M'], ['Mihindou', 'Laure', 'F'], ['Essono', 'Patrick', 'M'], ['Ngoma', 'Sarah', 'F'], ['Mabika', 'Hugues', 'M'], ['Bekale', 'Nadège', 'F'], ['Tchibinda', 'Loïc', 'M'], ['Allogo', 'Merveille', 'F'], ['Nkoghe', 'Cédric', 'M'],
                 ['Makaya', 'Inès', 'F'], ['Ondo', 'Wilfried', 'M'], ['Pambou', 'Estelle', 'F'], ['Minko', 'Arnaud', 'M'], ['Mezui', 'Flore', 'F'], ['Ibinga', 'Serge', 'M'], ['Oyane', 'Clarisse', 'F'], ['Mapangou', 'Axel', 'M'], ['Nguia', 'Belinda', 'F'], ['Eyeghe', 'Thierry', 'M'],
                 ['Assoumou', 'Raïssa', 'F'], ['Boulingui', 'Franck', 'M'], ['Ntsame', 'Audrey', 'F'], ['Mounguengui', 'Joël', 'M'], ['Engone', 'Sandra', 'F'], ['Lendoye', 'Rodrigue', 'M'], ['Mavoungou', 'Linda', 'F'], ['Owono', 'Gaël', 'M'], ['Nyangui', 'Vanessa', 'F'], ['Moukagni', 'Didier', 'M'],
             ];
@@ -60,7 +60,9 @@ class DemoSchool
             $changes['staff'][] = $row(['uid' => 't8', 'name' => 'M. Mouketou', 'role' => 'censeur', 'phone' => self::PHONES['censeur']]);
             foreach ($names as $i => $n) {
                 $changes['students'][] = $row(['uid' => 'e'.$i, 'class_uid' => $classOf($i), 'matricule' => sprintf('26-%03d', $i + 1), 'last_name' => $n[0], 'first_name' => $n[1], 'sex' => $n[2],
-                    'birth_date' => sprintf('%d-%02d-%02d', $year - 11 - intdiv($i, 10), $i % 12 + 1, $i % 27 + 1), 'birth_place' => ['Libreville', 'Port-Gentil', 'Oyem', 'Franceville', 'Mouila'][$i % 5]]);
+                    'birth_date' => sprintf('%d-%02d-%02d', $year - 11 - intdiv($i, 10), $i % 12 + 1, $i % 27 + 1), 'birth_place' => ['Libreville', 'Port-Gentil', 'Oyem', 'Franceville', 'Mouila'][$i % 5],
+                    // Carine est la sœur d'Aïcha : le même parent, donc un seul code.
+                    'parent_name' => $i === 0 || $i === 10 ? 'Papa Mba' : ($i % 2 ? 'M. ' : 'Mme ').$n[0], 'parent_phone' => $i === 0 || $i === 10 ? self::PHONES['parent'] : sprintf('0600001%02d', $i)]);
             }
             foreach ($subjects as $si => [$subject, $coef, $teacher]) {
                 $changes['subjects'][] = $row(['uid' => 'm'.$si, 'name' => $subject, 'position' => $si + 1]);

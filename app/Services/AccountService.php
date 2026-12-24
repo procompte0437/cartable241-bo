@@ -103,7 +103,7 @@ class AccountService
             }
             if ($codes !== []) {
                 foreach ($codes as $code) {
-                    $this->join($account, $code);
+                    $this->attach($account, $code); // un frère ou une sœur a pu déjà être ajouté par le code précédent
                 }
             } elseif (! empty($data['school']['id']) || trim((string) ($data['school']['name'] ?? '')) !== '') {
                 $this->createSchool($account, $data['school']);
@@ -235,6 +235,12 @@ class AccountService
     /** Rattache le compte grâce à un code. Renvoie l'espace à ouvrir. */
     public function join(Account $account, string $code): string
     {
+        return $this->attach($account, $code) ?? throw new RuntimeException('Cet élève est déjà dans votre espace.');
+    }
+
+    /** Un code parent ouvre l'élève et ses frères et sœurs. Renvoie null si le code n'apporte rien de nouveau. */
+    private function attach(Account $account, string $code): ?string
+    {
         $invite = $this->findInvite($code);
         $record = $invite['record'];
 
@@ -258,8 +264,17 @@ class AccountService
                 return 's'.$school->id;
             }
 
-            if ($record->links()->where('account_id', $account->id)->exists()) {
-                throw new RuntimeException('Cet élève est déjà dans votre espace.');
+            $siblings = app(SiblingService::class);
+            $link = $record->links()->where('account_id', $account->id)->first();
+            if ($link) {
+                if ($invite['type'] !== 'parent' || $link->relation !== 'parent') {
+                    return null;
+                }
+                $before = $account->links()->count();
+                $link->update(['auto' => false]);
+                $siblings->settle($siblings->family($record), $school);
+
+                return $account->links()->count() > $before ? 'family' : null;
             }
             $same = $record->links()->where('relation', $invite['type'])->count();
             if ($invite['type'] === 'student' && $same >= 1) {
@@ -270,6 +285,9 @@ class AccountService
             }
             StudentLink::query()->create(['account_id' => $account->id, 'student_id' => $record->id, 'relation' => $invite['type']]);
             $this->refreshLinks($record, $school);
+            if ($invite['type'] === 'parent') {
+                $siblings->settle($siblings->family($record), $school);
+            }
 
             return 'family';
         });
@@ -290,6 +308,9 @@ class AccountService
         DB::transaction(function () use ($link) {
             $student = $link->student;
             $school = School::query()->lockForUpdate()->findOrFail($student->school_id);
+            if ($link->relation === 'parent') {
+                app(SiblingService::class)->keepOthers($student, $link->account);
+            }
             $link->delete();
             $this->refreshLinks($student, $school);
         });

@@ -70,7 +70,7 @@ class SyncService
         'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
         'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at', 'room'],
         'programs' => ['course_uid', 'year', 'chapters'],
-        'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
+        'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_name', 'parent_phone', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
         'evaluations' => ['course_uid', 'year', 'term', 'title', 'held_on', 'max', 'weight'],
         'grades' => ['eval_uid', 'student_uid', 'value', 'absent'],
         'absences' => ['student_uid', 'class_uid', 'day', 'slot', 'kind', 'justified', 'reason', 'parent_reason'],
@@ -219,7 +219,7 @@ class SyncService
                     unset($out['account_id']);
                 }
                 if ($this->scope !== null && ! $this->me->isCenseur()) {
-                    unset($out['parent_code'], $out['student_code'], $out['grades_code']); // réservés à la direction et au censeur
+                    unset($out['parent_code'], $out['student_code'], $out['grades_code'], $out['parent_name'], $out['parent_phone']); // réservés à la direction et au censeur
                 }
 
                 return $out;
@@ -283,6 +283,14 @@ class SyncService
             $record->parent_code ??= AccountService::inviteCode('P');
             $record->student_code ??= AccountService::inviteCode('S');
         }
+        $family = $table === 'students' ? $record->parent_key : null;
+        if ($table === 'students') {
+            if (! array_key_exists('parent_phone', $row)) {
+                unset($values['parent_name'], $values['parent_phone']); // ancienne version de l'application
+            } else {
+                $values['parent_key'] = SiblingService::key($values['parent_phone']);
+            }
+        }
         if ($table === 'absences' && $this->scope !== null) {
             unset($values['justified'], $values['reason']); // seule la direction justifie
         }
@@ -332,6 +340,8 @@ class SyncService
         }
         if ($table === 'students' && $deleted) {
             $this->erase($record);
+        } elseif ($table === 'students' && $record->parent_key !== $family) {
+            app(SiblingService::class)->moved($record, $family, $this->school);
         }
         if ($images !== []) {
             app(ImageService::class)->prune($this->school->id, $deleted ? $images : array_diff($images, (array) $record->images));
@@ -343,12 +353,13 @@ class SyncService
     /** Élève retiré : ses proches perdent l'accès et ses données personnelles sont effacées, ici puis sur les téléphones. */
     private function erase(Student $student): void
     {
+        app(SiblingService::class)->keepOthers($student);
         $student->links()->delete();
         Alert::query()->where('student_id', $student->id)->delete();
         DB::table('photos_eleves')->where('student_id', $student->id)->delete();
         $student->forceFill([
             'last_name' => 'Élève retiré', 'first_name' => null, 'matricule' => null, 'sex' => null, 'birth_date' => null, 'birth_place' => null,
-            'parent_code' => null, 'student_code' => null, 'parents' => 0, 'has_account' => false, 'photo_hash' => null,
+            'parent_name' => null, 'parent_phone' => null, 'parent_key' => null, 'parent_code' => null, 'student_code' => null, 'parents' => 0, 'has_account' => false, 'photo_hash' => null,
         ])->save();
 
         // Les paiements restent dans les comptes de l'école, sans la référence de la famille.
@@ -439,6 +450,7 @@ class SyncService
             'students' => [
                 'class_uid' => $ref('class_uid'), 'matricule' => $text('matricule', 30), 'last_name' => $text('last_name', 60), 'first_name' => $text('first_name', 60),
                 'sex' => in_array($r['sex'] ?? null, ['M', 'F'], true) ? $r['sex'] : null, 'birth_date' => $date('birth_date'), 'birth_place' => $text('birth_place', 60),
+                'parent_name' => $text('parent_name', 60), 'parent_phone' => $text('parent_phone', 30),
             ],
             'lessons' => ['course_uid' => $ref('course_uid'), 'weekday' => in_array($r['weekday'] ?? null, [1, 2, 3, 4, 5, 6]) ? (int) $r['weekday'] : null, 'starts_at' => $time('starts_at'), 'ends_at' => $time('ends_at'), 'room' => $text('room', 30)],
             'programs' => ['course_uid' => $ref('course_uid'), 'year' => $year, 'chapters' => $this->chapters($r['chapters'] ?? [])],

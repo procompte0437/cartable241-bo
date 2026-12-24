@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\SchoolClass;
+use App\Models\Student;
 use App\Services\AccountService;
+use App\Services\SiblingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -66,6 +69,7 @@ class AccountController extends Controller
                 'type' => $invite['type'],
                 'school' => $record->school->name,
                 'name' => $invite['type'] === 'staff' ? $record->name : $record->fullName(),
+                'children' => $invite['type'] === 'parent' ? $this->children($record) : [],
             ]);
         });
     }
@@ -73,6 +77,15 @@ class AccountController extends Controller
     public function me(Request $request): JsonResponse
     {
         return $this->done($this->account($request));
+    }
+
+    /** @return array<int, array{name: string, class: ?string}> les enfants que ce code parent ouvre */
+    private function children(Student $student): array
+    {
+        $classes = SchoolClass::query()->where('school_id', $student->school_id)->where('deleted', false)->pluck('name', 'uid');
+
+        return app(SiblingService::class)->family($student)
+            ->map(fn (Student $s) => ['name' => $s->fullName(), 'class' => $classes[$s->class_uid] ?? null])->values()->all();
     }
 
     public function join(Request $request): JsonResponse
