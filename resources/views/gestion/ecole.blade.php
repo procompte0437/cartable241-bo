@@ -14,7 +14,7 @@
     <div class="card"><h2>Personnel</h2>
       <table><tbody>
       @foreach ($staff as $s)
-        <tr><td><b>{{ $s->name }}</b><div class="mut sm">{{ $s->role === 'direction' ? 'Direction' : 'Enseignant' }}</div></td>
+        <tr><td><b>{{ $s->name }}</b><div class="mut sm">{{ $s->roleName() }}</div></td>
         <td class="num">@if ($s->account)<a href="{{ route('gestion.compte', $s->account) }}">{{ $s->account->phone }}</a>@else<span class="mut">pas encore connecté</span>@endif</td></tr>
       @endforeach
       </tbody></table>

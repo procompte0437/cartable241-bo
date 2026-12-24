@@ -36,6 +36,8 @@ Route::prefix('app')->group(function () {
         Route::prefix('family')->group(function () {
             Route::get('/', [FamilyController::class, 'show']);
             Route::get('/{student}/photo', [FamilyController::class, 'photo'])->whereNumber('student');
+            Route::post('/{student}/photo', [FamilyController::class, 'uploadPhoto'])->whereNumber('student')->middleware('throttle:20,1,photo');
+            Route::get('/{student}/images/{hash}', [FamilyController::class, 'image'])->whereNumber('student')->where('hash', '[0-9a-f]{40}');
             Route::post('/{student}/absences/{absence}', [FamilyController::class, 'reason'])->whereNumber(['student', 'absence']);
             Route::delete('/{student}', [FamilyController::class, 'unlink'])->whereNumber('student');
         });
@@ -45,13 +47,16 @@ Route::prefix('app')->group(function () {
             Route::middleware('school.staff')->group(function () {
                 Route::post('/sync', [SchoolController::class, 'sync']);
                 Route::get('/students/{uid}/photo', [SchoolController::class, 'photo']);
+                Route::post('/classes/{uid}/check', [SchoolController::class, 'checkGradesCode'])->middleware('throttle:10,1,code-notes');
+                Route::get('/images/{hash}', [SchoolController::class, 'image'])->where('hash', '[0-9a-f]{40}');
+                Route::post('/images/{hash}', [SchoolController::class, 'uploadImage'])->where('hash', '[0-9a-f]{40}');
             });
             Route::middleware('school.staff:direction')->group(function () {
                 Route::post('/', [SchoolController::class, 'update']);
                 Route::post('/year', [SchoolController::class, 'nextYear']);
                 Route::post('/reports', [SchoolController::class, 'reports']);
                 Route::post('/students/{uid}/photo', [SchoolController::class, 'uploadPhoto']);
-                Route::post('/{type}/{uid}/codes', [SchoolController::class, 'renewCodes'])->whereIn('type', ['students', 'staff']);
+                Route::post('/{type}/{uid}/codes', [SchoolController::class, 'renewCodes'])->whereIn('type', ['students', 'staff', 'classes']);
             });
         });
     });

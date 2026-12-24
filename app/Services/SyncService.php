@@ -11,6 +11,7 @@ use App\Models\Grade;
 use App\Models\Lesson;
 use App\Models\Notice;
 use App\Models\Payment;
+use App\Models\Program;
 use App\Models\Remark;
 use App\Models\Report;
 use App\Models\School;
@@ -43,6 +44,7 @@ class SyncService
         'staff' => Staff::class,
         'courses' => Course::class,
         'lessons' => Lesson::class,
+        'programs' => Program::class,
         'students' => Student::class,
         'evaluations' => Evaluation::class,
         'grades' => Grade::class,
@@ -56,19 +58,24 @@ class SyncService
 
     public const MAX_ROWS = 1000;
 
+    public const MAX_IMAGES = 5;
+
+    public const MAX_CHAPTERS = 100;
+
     /** Colonnes envoyées au téléphone, en plus de uid, deleted et updatedAt. */
     private const COLUMNS = [
-        'classes' => ['name', 'level', 'position'],
+        'classes' => ['name', 'level', 'position', 'grades_code'],
         'subjects' => ['name', 'position'],
         'staff' => ['name', 'phone', 'role', 'invite_code', 'account_id'],
         'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
         'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at', 'room'],
+        'programs' => ['course_uid', 'year', 'chapters'],
         'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
         'evaluations' => ['course_uid', 'year', 'term', 'title', 'held_on', 'max', 'weight'],
         'grades' => ['eval_uid', 'student_uid', 'value', 'absent'],
         'absences' => ['student_uid', 'class_uid', 'day', 'slot', 'kind', 'justified', 'reason', 'parent_reason'],
         'remarks' => ['student_uid', 'course_uid', 'term', 'text'],
-        'notices' => ['kind', 'audience', 'class_uid', 'title', 'body', 'due_on', 'author_uid', 'author_name', 'sent_at'],
+        'notices' => ['kind', 'audience', 'class_uid', 'title', 'body', 'due_on', 'author_uid', 'author_name', 'sent_at', 'images'],
         'reports' => ['student_uid', 'class_uid', 'year', 'term', 'data'],
         'fees' => ['name', 'class_uid', 'student_uid', 'year', 'amount', 'due_on'],
         'payments' => ['student_uid', 'year', 'amount', 'paid_on', 'method', 'number', 'reference', 'author_uid', 'author_name', 'cancelled', 'cancel_reason', 'cancelled_by'],
@@ -80,6 +87,8 @@ class SyncService
     private School $school;
 
     private Staff $me;
+
+    public function __construct(private GradeLockService $locks) {}
 
     public function sync(School $school, Staff $me, array $changes, int $since, ?string $scopeTag): array
     {
@@ -151,6 +160,19 @@ class SyncService
             'students' => Student::query()->where('school_id', $this->school->id)->where('deleted', false)
                 ->whereIn('class_uid', $classes)->orderBy('uid')->pluck('uid')->all(),
         ];
+        if ($this->me->isCenseur()) {
+            $this->scope['role'] = 'censeur'; // il voit plus qu'un enseignant : changer de rôle relit tout
+        }
+    }
+
+    /** Messages que cette personne peut lire, donc aussi leurs photos. */
+    public function noticesFor(School $school, Staff $me): Builder
+    {
+        $this->school = $school;
+        $this->me = $me;
+        $this->loadScope();
+
+        return $this->visible('notices')->where('deleted', false);
     }
 
     private function visible(string $table): Builder
@@ -158,6 +180,9 @@ class SyncService
         $query = self::TABLES[$table]::query()->where('school_id', $this->school->id);
         if ($this->scope === null) {
             return $query;
+        }
+        if ($this->me->isCenseur() && in_array($table, ['classes', 'students'], true)) {
+            return $query; // il distribue les codes de toutes les classes
         }
         $mine = fn (string $column) => fn ($q) => $q->from('enseignements')->select($column)->where('school_id', $this->school->id)
             ->where('deleted', false)->where('staff_uid', $this->me->uid);
@@ -168,7 +193,7 @@ class SyncService
             'staff' => $query->where('uid', $this->me->uid),
             'courses' => $query->where('staff_uid', $this->me->uid),
             'students', 'absences' => $query->whereIn('class_uid', $mine('class_uid')),
-            'evaluations', 'remarks', 'lessons' => $query->whereIn('course_uid', $mine('uid')),
+            'evaluations', 'remarks', 'lessons', 'programs' => $query->whereIn('course_uid', $mine('uid')),
             'grades' => $query->whereIn('eval_uid', Evaluation::query()->select('uid')->where('school_id', $this->school->id)->whereIn('course_uid', $mine('uid'))),
             'notices' => $query->where(fn ($q) => $q->whereIn('audience', ['all', 'staff'])
                 ->orWhere(fn ($w) => $w->where('audience', 'class')->whereIn('class_uid', $mine('class_uid')))),
@@ -193,8 +218,8 @@ class SyncService
                     $out['joined'] = $r->account_id !== null;
                     unset($out['account_id']);
                 }
-                if ($table === 'students' && $this->scope !== null) {
-                    unset($out['parent_code'], $out['student_code']); // réservés à la direction
+                if ($this->scope !== null && ! $this->me->isCenseur()) {
+                    unset($out['parent_code'], $out['student_code'], $out['grades_code']); // réservés à la direction et au censeur
                 }
 
                 return $out;
@@ -233,6 +258,10 @@ class SyncService
             return true; // le serveur a plus récent : il la renvoie
         }
 
+        if ($this->scope !== null && $record && $this->locks->needsCode($table, $record, $values, $deleted, $updatedAt) && ! $this->locks->opens($record, $row['code'] ?? null)) {
+            return false;
+        }
+
         $record ??= new $model(['school_id' => $this->school->id, 'uid' => $uid]);
 
         if ($table === 'staff') {
@@ -247,6 +276,9 @@ class SyncService
                 $record->invite_code = AccountService::inviteCode('E');
             }
         }
+        if ($table === 'classes' && ! $deleted) {
+            $record->grades_code ??= AccountService::inviteCode('N');
+        }
         if ($table === 'students' && ! $deleted) {
             $record->parent_code ??= AccountService::inviteCode('P');
             $record->student_code ??= AccountService::inviteCode('S');
@@ -257,6 +289,11 @@ class SyncService
         if ($table === 'notices' && ! $record->exists) {
             $values += ['author_uid' => $this->me->uid, 'author_name' => $this->me->name];
         }
+
+        if ($table === 'notices' && ! array_key_exists('images', $row)) {
+            unset($values['images']); // ancienne version de l'application : elle ne connaît pas les photos
+        }
+        $images = $table === 'notices' ? (array) $record->images : [];
 
         if ($table === 'evaluations' && $record->exists) {
             unset($values['year']); // une évaluation reste dans l'année où elle a été créée
@@ -295,6 +332,9 @@ class SyncService
         }
         if ($table === 'students' && $deleted) {
             $this->erase($record);
+        }
+        if ($images !== []) {
+            app(ImageService::class)->prune($this->school->id, $deleted ? $images : array_diff($images, (array) $record->images));
         }
 
         return true;
@@ -352,6 +392,10 @@ class SyncService
             return false;
         }
 
+        if ($table === 'programs' && $uid !== $v['course_uid'].'.'.$v['year']) {
+            return false;
+        }
+
         if ($table === 'payments' && ! $student) {
             return false;
         }
@@ -364,6 +408,7 @@ class SyncService
         $class = fn (?string $c) => $c !== null && in_array($c, $this->scope['classes'], true);
 
         return match ($table) {
+            'programs' => $course($v['course_uid']),
             'evaluations' => $course($v['course_uid']) && (! $record || $course($record->course_uid)),
             'grades' => $course($refs['evaluations']->get($v['eval_uid'])->course_uid) && $class($student->class_uid),
             'absences' => $class($v['class_uid']) && $class($student->class_uid) && $student->class_uid === $v['class_uid'],
@@ -389,13 +434,14 @@ class SyncService
         $v = match ($table) {
             'classes' => ['name' => $text('name', 40), 'level' => $text('level', 40), 'position' => (int) $num('position', 0, 9999, 0)],
             'subjects' => ['name' => $text('name', 60), 'position' => (int) $num('position', 0, 9999, 0)],
-            'staff' => ['name' => $text('name', 60), 'phone' => $text('phone', 30), 'role' => ($r['role'] ?? '') === 'direction' ? 'direction' : 'teacher'],
+            'staff' => ['name' => $text('name', 60), 'phone' => $text('phone', 30), 'role' => ($r['role'] ?? '') === 'direction' ? 'direction' : (($r['role'] ?? '') === 'censeur' ? 'censeur' : 'teacher')],
             'courses' => ['class_uid' => $ref('class_uid'), 'subject_uid' => $ref('subject_uid'), 'staff_uid' => $ref('staff_uid'), 'coef' => $num('coef', 0.5, 20, 1)],
             'students' => [
                 'class_uid' => $ref('class_uid'), 'matricule' => $text('matricule', 30), 'last_name' => $text('last_name', 60), 'first_name' => $text('first_name', 60),
                 'sex' => in_array($r['sex'] ?? null, ['M', 'F'], true) ? $r['sex'] : null, 'birth_date' => $date('birth_date'), 'birth_place' => $text('birth_place', 60),
             ],
             'lessons' => ['course_uid' => $ref('course_uid'), 'weekday' => in_array($r['weekday'] ?? null, [1, 2, 3, 4, 5, 6]) ? (int) $r['weekday'] : null, 'starts_at' => $time('starts_at'), 'ends_at' => $time('ends_at'), 'room' => $text('room', 30)],
+            'programs' => ['course_uid' => $ref('course_uid'), 'year' => $year, 'chapters' => $this->chapters($r['chapters'] ?? [])],
             'evaluations' => ['course_uid' => $ref('course_uid'), 'year' => $year, 'term' => $term, 'title' => $text('title', 60) ?? 'Devoir', 'held_on' => $date('held_on') ?? now()->format('Y-m-d'), 'max' => $num('max', 1, 100, 20), 'weight' => $num('weight', 0.5, 10, 1)],
             'grades' => [
                 'eval_uid' => $ref('eval_uid'), 'student_uid' => $ref('student_uid'), 'absent' => (bool) ($r['absent'] ?? false),
@@ -412,6 +458,7 @@ class SyncService
                 'audience' => in_array($r['audience'] ?? null, ['all', 'families', 'staff', 'class'], true) ? $r['audience'] : 'all',
                 'class_uid' => $ref('class_uid'), 'title' => $text('title', 80), 'body' => $text('body', 2000), 'due_on' => $date('due_on'),
                 'sent_at' => (int) $num('sent_at', 0, now()->getTimestampMs(), now()->getTimestampMs()),
+                'images' => array_slice(array_values(array_unique(array_filter((array) ($r['images'] ?? []), fn ($h) => is_string($h) && preg_match('/^[0-9a-f]{40}$/', $h)))), 0, self::MAX_IMAGES),
             ],
             'fees' => ['name' => $text('name', 60), 'class_uid' => $ref('class_uid'), 'student_uid' => $ref('student_uid'), 'year' => $year, 'amount' => $amount, 'due_on' => $date('due_on')],
             'payments' => [
@@ -425,7 +472,7 @@ class SyncService
 
         $required = [
             'classes' => ['name'], 'subjects' => ['name'], 'staff' => ['name'], 'courses' => ['class_uid', 'subject_uid'], 'students' => ['last_name'],
-            'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at'], 'evaluations' => ['course_uid'], 'grades' => ['eval_uid', 'student_uid'], 'absences' => ['student_uid', 'class_uid', 'day', 'slot'],
+            'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at'], 'programs' => ['course_uid'], 'evaluations' => ['course_uid'], 'grades' => ['eval_uid', 'student_uid'], 'absences' => ['student_uid', 'class_uid', 'day', 'slot'],
             'remarks' => ['student_uid'], 'notices' => ['title'],
             'fees' => ['name', 'amount'], 'payments' => ['student_uid', 'amount', 'paid_on', 'method', 'number'],
         ][$table] ?? [];
@@ -439,6 +486,20 @@ class SyncService
         }
 
         return $v;
+    }
+
+    /** @return array<array{title: string, term: int, done: bool}> */
+    private function chapters(mixed $rows): array
+    {
+        $out = [];
+        foreach (array_slice(array_filter((array) $rows, 'is_array'), 0, self::MAX_CHAPTERS) as $row) {
+            $title = self::text($row['title'] ?? null, 160);
+            if ($title !== null) {
+                $out[] = ['title' => $title, 'term' => min($this->school->terms, max(1, (int) ($row['term'] ?? 1))), 'done' => (bool) ($row['done'] ?? false)];
+            }
+        }
+
+        return $out;
     }
 
     private static function uid(mixed $uid, int $max = 40): ?string

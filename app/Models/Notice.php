@@ -8,6 +8,6 @@ class Notice extends SchoolRecord
 
     protected function fieldCasts(): array
     {
-        return ['sent_at' => 'integer'];
+        return ['sent_at' => 'integer', 'images' => 'array'];
     }
 }

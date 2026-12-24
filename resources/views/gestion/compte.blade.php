@@ -7,7 +7,7 @@
 <div class="grid g2">
   <div class="card"><h2>Rattachements</h2>
     <table><tbody>
-    @foreach ($staff as $s)<tr><td><a href="{{ route('gestion.ecole', $s->school) }}">{{ $s->school->name }}</a></td><td class="num mut">{{ $s->role === 'direction' ? 'Direction' : 'Enseignant' }}</td></tr>@endforeach
+    @foreach ($staff as $s)<tr><td><a href="{{ route('gestion.ecole', $s->school) }}">{{ $s->school->name }}</a></td><td class="num mut">{{ $s->roleName() }}</td></tr>@endforeach
     <tr><td>Élèves suivis (famille)</td><td class="num">{{ $account->links_count }}</td></tr>
     </tbody></table>
   </div>

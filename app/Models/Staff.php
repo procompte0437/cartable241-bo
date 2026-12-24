@@ -17,4 +17,15 @@ class Staff extends SchoolRecord
     {
         return $this->role === 'direction';
     }
+
+    /** Il voit toutes les classes et distribue leurs codes, sans rien configurer. */
+    public function isCenseur(): bool
+    {
+        return $this->role === 'censeur';
+    }
+
+    public function roleName(): string
+    {
+        return ['direction' => 'Direction', 'censeur' => 'Censeur'][$this->role] ?? 'Enseignant';
+    }
 }

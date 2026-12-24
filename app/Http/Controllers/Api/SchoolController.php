@@ -11,13 +11,16 @@ use App\Models\Fee;
 use App\Models\Payment;
 use App\Models\Report;
 use App\Models\School;
+use App\Models\SchoolClass;
 use App\Models\Staff;
 use App\Models\Student;
 use App\Services\AccountService;
+use App\Services\GradeLockService;
+use App\Services\ImageService;
 use App\Services\ReportService;
+use App\Services\StudentPhotoService;
 use App\Services\SyncService;
 use App\Services\YearService;
-use App\Support\Thumbnail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -118,6 +121,9 @@ class SchoolController extends Controller
                 $record = Student::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
                 $record->links()->delete();
                 $record->forceFill(['parent_code' => AccountService::inviteCode('P'), 'student_code' => AccountService::inviteCode('S'), 'parents' => 0, 'has_account' => false]);
+            } elseif ($type === 'classes') {
+                $record = SchoolClass::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
+                $record->forceFill(['grades_code' => AccountService::inviteCode('N')]);
             } else {
                 abort_if($uid === 'owner', 422, 'Le créateur de l\'école garde son accès.');
                 $record = Staff::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
@@ -131,33 +137,44 @@ class SchoolController extends Controller
         return response()->json(['message' => 'Codes renouvelés.']);
     }
 
-    public function uploadPhoto(Request $request, int $school, string $uid): JsonResponse
+    /** L'enseignant sait tout de suite si le code est bon ; sans internet, il est vérifié à l'envoi des notes. */
+    public function checkGradesCode(Request $request, GradeLockService $locks, int $school, string $uid): JsonResponse
+    {
+        $data = $request->validate(['code' => ['required', 'string', 'max:20']]);
+        abort_unless($locks->matches($school, $uid, $data['code']), 422, 'Ce code n\'est pas celui de la classe.');
+
+        return response()->json(['message' => 'Code accepté.']);
+    }
+
+    public function uploadPhoto(Request $request, StudentPhotoService $photos, int $school, string $uid): JsonResponse
     {
         $request->validate(['photo' => ['required', 'file', 'image', 'max:8192']]);
-        $binary = Thumbnail::make($request->file('photo')->getPathname());
-        abort_if($binary === null, 422, 'Image illisible.');
 
-        $hash = DB::transaction(function () use ($school, $uid, $binary) {
-            $locked = School::query()->lockForUpdate()->findOrFail($school);
-            $student = Student::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
-            DB::table('photos_eleves')->updateOrInsert(['student_id' => $student->id], ['data' => base64_encode($binary)]);
-            $student->forceFill(['photo_hash' => sha1($binary), 'rev' => ++$locked->rev])->save();
-            $locked->save();
-
-            return $student->photo_hash;
-        });
-
-        return response()->json(['photo_hash' => $hash]);
+        return response()->json(['photo_hash' => $photos->store($school, $uid, $request->file('photo')->getPathname())]);
     }
 
     public function photo(Request $request, int $school, string $uid): Response
     {
         $student = Student::query()->where('school_id', $school)->where('uid', $uid)->where('deleted', false)->firstOrFail();
         $me = $this->staff($request);
-        abort_unless($me->isDirection() || Course::query()->where('school_id', $school)->where('deleted', false)
+        abort_unless($me->isDirection() || $me->isCenseur() || Course::query()->where('school_id', $school)->where('deleted', false)
             ->where('staff_uid', $me->uid)->where('class_uid', $student->class_uid)->exists(), 404);
 
         return self::photoResponse($student);
+    }
+
+    /** Photo jointe à un devoir ou à un message : envoyée après lui, dès qu'il y a internet. */
+    public function uploadImage(Request $request, SyncService $sync, ImageService $images, int $school, string $hash): JsonResponse
+    {
+        $request->validate(['image' => ['required', 'file', 'max:1500']]);
+        $images->store($sync->noticesFor($this->school($request), $this->staff($request)), $school, $hash, (string) $request->file('image')->get());
+
+        return response()->json(['hash' => $hash]);
+    }
+
+    public function image(Request $request, SyncService $sync, ImageService $images, int $school, string $hash): Response
+    {
+        return $images->response($sync->noticesFor($this->school($request), $this->staff($request)), $school, $hash);
     }
 
     public static function photoResponse(Student $student): Response

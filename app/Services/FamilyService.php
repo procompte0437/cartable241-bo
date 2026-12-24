@@ -11,11 +11,14 @@ use App\Models\Grade;
 use App\Models\Lesson;
 use App\Models\Notice;
 use App\Models\Payment;
+use App\Models\Program;
 use App\Models\Report;
 use App\Models\SchoolClass;
 use App\Models\Staff;
+use App\Models\Student;
 use App\Models\StudentLink;
 use App\Models\Subject;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Espace des parents et des élèves : uniquement ce qui concerne l'enfant rattaché,
@@ -56,13 +59,13 @@ class FamilyService
                 ])->values()->all(),
             'absences' => $of(Absence::class)->where('student_uid', $s->uid)->where('day', '>=', $s->school->yearStart())->orderByDesc('day')->orderByDesc('slot')->get()
                 ->map(fn ($a) => ['id' => $a->id, 'day' => $a->day, 'slot' => $a->slot, 'kind' => $a->kind, 'justified' => $a->justified, 'reason' => $a->reason, 'parent_reason' => $a->parent_reason])->all(),
-            'notices' => $of(Notice::class)->where(fn ($q) => $q->whereIn('audience', ['all', 'families'])
-                ->orWhere(fn ($w) => $w->where('audience', 'class')->where('class_uid', $s->class_uid)))
-                ->orderByDesc('sent_at')->limit(60)->get()
-                ->map(fn ($n) => ['uid' => $n->uid, 'kind' => $n->kind, 'title' => $n->title, 'body' => $n->body, 'due_on' => $n->due_on, 'author' => $n->author_name, 'sent_at' => $n->sent_at])->all(),
+            'notices' => $this->notices($s)->orderByDesc('sent_at')->limit(60)->get()
+                ->map(fn ($n) => ['uid' => $n->uid, 'kind' => $n->kind, 'title' => $n->title, 'body' => $n->body, 'due_on' => $n->due_on, 'author' => $n->author_name, 'sent_at' => $n->sent_at, 'images' => $n->images ?? []])->all(),
             'reports' => $of(Report::class)->where('student_uid', $s->uid)->orderBy('year')->orderBy('term')->get()->pluck('data')->all(),
             'lessons' => $of(Lesson::class)->whereIn('course_uid', $courses->pluck('uid'))->orderBy('weekday')->orderBy('starts_at')->get()
                 ->map(fn ($l) => ['uid' => $l->uid, 'course_uid' => $l->course_uid, 'weekday' => $l->weekday, 'starts_at' => $l->starts_at, 'ends_at' => $l->ends_at, 'room' => $l->room])->all(),
+            'programs' => $of(Program::class)->where('year', $s->school->year)->whereIn('course_uid', $courses->pluck('uid'))->get()
+                ->map(fn ($p) => ['course_uid' => $p->course_uid, 'chapters' => $p->chapters])->all(),
             // L'argent ne regarde que les parents, pas le compte de l'élève.
             'fees' => $link->relation !== 'parent' ? null : [
                 'lines' => $of(Fee::class)->where('year', $s->school->year)
@@ -72,6 +75,14 @@ class FamilyService
                     ->map(fn ($p) => ['uid' => $p->uid, 'number' => $p->number, 'amount' => $p->amount, 'paid_on' => $p->paid_on, 'method' => $p->method, 'author_name' => $p->author_name, 'year' => $p->year])->all(),
             ],
         ];
+    }
+
+    /** Messages adressés à la famille de cet élève. */
+    public function notices(Student $student): Builder
+    {
+        return Notice::query()->where('school_id', $student->school_id)->where('deleted', false)
+            ->where(fn ($q) => $q->whereIn('audience', ['all', 'families'])
+                ->orWhere(fn ($w) => $w->where('audience', 'class')->where('class_uid', $student->class_uid)));
     }
 
     public function linked(Account $account, int $studentId): ?StudentLink

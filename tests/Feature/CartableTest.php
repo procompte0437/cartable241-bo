@@ -11,7 +11,9 @@ use App\Models\Staff;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CartableTest extends TestCase
@@ -605,5 +607,126 @@ class CartableTest extends TestCase
         $this->api($parent, 'GET', '/alerts')->assertExactJson(['alerts' => [], 'last' => $last]);
 
         $this->flushHeaders()->getJson('/api/app/alerts')->assertUnauthorized();
+    }
+
+    public function test_homework_photos_follow_their_message(): void
+    {
+        $prof = $this->setUpSchool();
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $other = $this->register('060000005', 'Autre', ['invite' => $this->student('z')->parent_code]);
+        $file = UploadedFile::fake()->image('devoir.jpg', 60, 80);
+        $hash = sha1($file->get());
+        $path = "/schools/{$this->school->id}/images/$hash";
+        $send = fn (string $who, string $to) => $this->withToken($who)->post("/api/app$to", ['image' => $file], ['Accept' => 'application/json']);
+
+        $send($prof, $path)->assertNotFound(); // aucun message ne la cite
+        $devoir = ['uid' => 'n1', 'kind' => 'devoir', 'audience' => 'class', 'class_uid' => 'k6', 'title' => 'Page 12'];
+        $this->sync($prof, ['notices' => [$devoir + ['images' => [$hash, 'pas-une-empreinte']]]])->assertJsonPath('rejected', [])->assertJsonPath('rows.notices.0.images', [$hash]);
+        $send($prof, "/schools/{$this->school->id}/images/".str_repeat('0', 40))->assertNotFound();
+        $send($prof, $path)->assertOk();
+
+        $child = $this->api($parent, 'GET', '/family')->assertJsonPath('children.0.notices.0.images', [$hash])->json('children.0.id');
+        $this->assertSame($file->get(), $this->api($parent, 'GET', "/family/$child/images/$hash")->assertOk()->assertHeader('Content-Type', 'image/jpeg')->getContent());
+        $theirs = $this->api($other, 'GET', '/family')->json('children.0.id');
+        $this->api($other, 'GET', "/family/$theirs/images/$hash")->assertNotFound();
+        $this->api($other, 'GET', "/family/$child/images/$hash")->assertNotFound();
+
+        // Une ancienne version de l'application ne connaît pas les photos : elle ne les efface pas.
+        $this->sync($prof, ['notices' => [['title' => 'Page 13', 'updatedAt' => now()->getTimestampMs() + 10] + $devoir]])->assertJsonPath('rows.notices.0.images', [$hash]);
+        $this->assertSame(1, DB::table('images_messages')->count());
+        $this->sync($prof, ['notices' => [$devoir + ['deleted' => true, 'updatedAt' => now()->getTimestampMs() + 20]]])->assertJsonPath('rejected', []);
+        $this->assertSame(0, DB::table('images_messages')->count());
+    }
+
+    public function test_a_teacher_writes_the_program_of_his_courses(): void
+    {
+        $prof = $this->setUpSchool();
+        $year = $this->school->year;
+        $program = fn (string $course, array $more = []) => $more + ['uid' => "$course.$year", 'course_uid' => $course, 'year' => $year, 'chapters' => [['title' => ' Fractions ', 'term' => 1, 'done' => true], ['title' => '', 'term' => 2], ['title' => 'Angles', 'term' => 9]]];
+        $this->sync($prof, ['programs' => [$program('cma'), $program('cfr'), $program('cma', ['uid' => 'autre'])]])
+            ->assertJsonPath('rejected', [['table' => 'programs', 'uid' => "cfr.$year"], ['table' => 'programs', 'uid' => 'autre']])
+            ->assertJsonPath('rows.programs.0.chapters', [['title' => 'Fractions', 'term' => 1, 'done' => true], ['title' => 'Angles', 'term' => 3, 'done' => false]]);
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $this->assertSame(['cma'], array_column($this->api($parent, 'GET', '/family')->json('children.0.programs'), 'course_uid'));
+        $far = $this->register('060000005', 'Autre', ['invite' => $this->student('z')->parent_code]);
+        $this->assertSame([], $this->api($far, 'GET', '/family')->json('children.0.programs'));
+    }
+
+    public function test_an_old_grade_needs_the_code_of_the_class(): void
+    {
+        $prof = $this->setUpSchool();
+        $start = now()->getTimestampMs();
+        $eval = ['uid' => 'v1', 'course_uid' => 'cma', 'term' => 1, 'title' => 'Devoir', 'max' => 20, 'weight' => 1];
+        $grade = fn (float $value, int $minutes, array $more = []) => $more + ['uid' => 'v1.a', 'eval_uid' => 'v1', 'student_uid' => 'a', 'value' => $value, 'updatedAt' => $start + $minutes * 60_000];
+        $value = fn () => (float) Grade::query()->where('uid', 'v1.a')->value('value');
+        $this->sync($prof, ['evaluations' => [$eval], 'grades' => [$grade(8, 0)]])->assertJsonPath('rejected', []);
+
+        $this->travel(50)->minutes();
+        $this->sync($prof, ['grades' => [$grade(9, 50)]])->assertJsonPath('rejected', []);
+        $this->travel(3)->hours();
+        $refused = [['table' => 'grades', 'uid' => 'v1.a']];
+        $this->sync($prof, ['grades' => [$grade(18, 200)]])->assertJsonPath('rejected', $refused);
+        $this->sync($prof, ['grades' => [$grade(18, 200, ['code' => 'NFAUX'])]])->assertJsonPath('rejected', $refused);
+        $this->sync($prof, ['grades' => [$grade(9, 200, ['deleted' => true])]])->assertJsonPath('rejected', $refused);
+        $this->sync($prof, ['evaluations' => [['max' => 40] + $eval]])->assertJsonPath('rejected', [['table' => 'evaluations', 'uid' => 'v1']]);
+        $this->sync($prof, ['evaluations' => [['deleted' => true] + $eval]])->assertJsonPath('rejected', [['table' => 'evaluations', 'uid' => 'v1']]);
+        $this->assertSame(9.0, $value());
+
+        // Sans changer les notes, et pour un élève pas encore noté, aucun code.
+        $this->sync($prof, ['evaluations' => [['title' => 'Devoir 1'] + $eval], 'grades' => [['uid' => 'v1.b', 'student_uid' => 'b'] + $grade(12, 200)]])->assertJsonPath('rejected', []);
+
+        $codes = array_column($this->sync($this->boss)->json('rows.classes'), 'grades_code', 'uid');
+        $this->sync($prof, ['grades' => [$grade(18, 201, ['code' => $codes['k5']])]])->assertJsonPath('rejected', $refused);
+        $this->sync($prof, ['grades' => [$grade(18, 201, ['code' => strtolower($codes['k6'])])]])->assertJsonPath('rejected', []);
+        $this->assertSame(18.0, $value());
+
+        $check = "/schools/{$this->school->id}/classes/k6/check";
+        $this->api($prof, 'POST', $check, ['code' => 'NFAUX'])->assertUnprocessable();
+        $this->api($prof, 'POST', $check, ['code' => $codes['k6']])->assertOk();
+        $this->api($prof, 'POST', "/schools/{$this->school->id}/classes/k6/codes")->assertForbidden();
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}/classes/k6/codes")->assertOk();
+        $this->api($prof, 'POST', $check, ['code' => $codes['k6']])->assertUnprocessable();
+        $this->travel(5)->hours();
+        $this->sync($this->boss, ['grades' => [['updatedAt' => now()->getTimestampMs()] + $grade(17, 0)]])->assertJsonPath('rejected', []);
+        $this->assertSame(17.0, $value());
+    }
+
+    public function test_the_censeur_sees_the_codes_and_changes_nothing(): void
+    {
+        $prof = $this->setUpSchool();
+        $this->sync($this->boss, ['staff' => [['uid' => 't2', 'name' => 'M. Censeur', 'role' => 'censeur']]])->assertJsonPath('rejected', []);
+        $censeur = $this->register('060000006', 'M. Censeur', ['invite' => Staff::query()->where('uid', 't2')->value('invite_code')]);
+
+        $rows = $this->sync($censeur)->assertOk()->json('rows');
+        $this->assertEqualsCanonicalizing(['k6', 'k5'], array_column($rows['classes'], 'uid'));
+        $this->assertCount(4, $rows['students']);
+        $this->assertNotContains(null, array_merge(array_column($rows['classes'], 'grades_code'), array_column($rows['students'], 'parent_code')));
+        $this->assertSame([], $rows['payments']);
+        $this->assertSame([], $rows['grades']);
+
+        $theirs = $this->sync($prof)->json('rows');
+        $this->assertArrayNotHasKey('grades_code', $theirs['classes'][0]);
+        $this->assertArrayNotHasKey('parent_code', $theirs['students'][0]);
+
+        $this->sync($censeur, ['classes' => [['uid' => 'k6', 'name' => 'Autre']], 'students' => [['uid' => 'a', 'last_name' => 'Autre', 'class_uid' => 'k6']]])->assertJsonCount(2, 'rejected');
+        $this->api($censeur, 'POST', "/schools/{$this->school->id}/classes/k6/codes")->assertForbidden();
+    }
+
+    public function test_a_parent_sends_the_photo_of_his_child(): void
+    {
+        $prof = $this->setUpSchool();
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $pupil = $this->register('060000004', 'Élève', ['invite' => $this->student('a')->student_code]);
+        $other = $this->register('060000005', 'Autre', ['invite' => $this->student('z')->parent_code]);
+        $child = $this->api($parent, 'GET', '/family')->json('children.0.id');
+        $send = fn (string $who) => $this->withToken($who)->post("/api/app/family/$child/photo", ['photo' => UploadedFile::fake()->image('enfant.jpg', 300, 400)], ['Accept' => 'application/json']);
+
+        $send($other)->assertNotFound();
+        $send($pupil)->assertForbidden();
+        $hash = $send($parent)->assertOk()->json('children.0.photo_hash');
+        $this->assertNotNull($hash);
+        $students = array_column($this->sync($prof)->json('rows.students'), 'photo_hash', 'uid');
+        $this->assertSame($hash, $students['a']);
+        $this->api($prof, 'GET', "/schools/{$this->school->id}/students/a/photo")->assertOk();
     }
 }

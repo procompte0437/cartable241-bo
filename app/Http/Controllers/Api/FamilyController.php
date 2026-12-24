@@ -10,6 +10,8 @@ use App\Models\StudentLink;
 use App\Services\AccountService;
 use App\Services\AlertService;
 use App\Services\FamilyService;
+use App\Services\ImageService;
+use App\Services\StudentPhotoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -53,9 +55,28 @@ class FamilyController extends Controller
         return $this->show($request);
     }
 
+    /** Le parent photographie son enfant ; la photo arrive dans la liste d'appel des enseignants. */
+    public function uploadPhoto(Request $request, StudentPhotoService $photos, int $student): JsonResponse
+    {
+        $request->validate(['photo' => ['required', 'file', 'image', 'max:8192']]);
+        $link = $this->link($request, $student);
+        abort_if($link->relation !== 'parent', 403, 'Seul un parent peut envoyer la photo.');
+        $photos->store($link->student->school_id, $link->student->uid, $request->file('photo')->getPathname());
+
+        return $this->show($request);
+    }
+
     public function photo(Request $request, int $student): Response
     {
         return SchoolController::photoResponse($this->link($request, $student)->student);
+    }
+
+    /** Photo jointe à un devoir ou à un message. */
+    public function image(Request $request, ImageService $images, int $student, string $hash): Response
+    {
+        $child = $this->link($request, $student)->student;
+
+        return $images->response($this->family->notices($child), $child->school_id, $hash);
     }
 
     public function unlink(Request $request, int $student): JsonResponse

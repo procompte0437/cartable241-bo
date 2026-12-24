@@ -14,7 +14,7 @@ class DemoSchool
 {
     private const CODE = '241241';
 
-    private const PHONES = ['direction' => '060000001', 'enseignant' => '060000002', 'parent' => '060000003', 'élève' => '060000004'];
+    private const PHONES = ['direction' => '060000001', 'enseignant' => '060000002', 'parent' => '060000003', 'élève' => '060000004', 'censeur' => '060000005'];
 
     public function __construct(private AccountService $accounts, private ReportService $reports) {}
 
@@ -57,6 +57,7 @@ class DemoSchool
             foreach ($staff as $name => $uid) {
                 $changes['staff'][] = $row(['uid' => $uid, 'name' => $name, 'phone' => $uid === 't1' ? self::PHONES['enseignant'] : null]);
             }
+            $changes['staff'][] = $row(['uid' => 't8', 'name' => 'M. Mouketou', 'role' => 'censeur', 'phone' => self::PHONES['censeur']]);
             foreach ($names as $i => $n) {
                 $changes['students'][] = $row(['uid' => 'e'.$i, 'class_uid' => $classOf($i), 'matricule' => sprintf('26-%03d', $i + 1), 'last_name' => $n[0], 'first_name' => $n[1], 'sex' => $n[2],
                     'birth_date' => sprintf('%d-%02d-%02d', $year - 11 - intdiv($i, 10), $i % 12 + 1, $i % 27 + 1), 'birth_place' => ['Libreville', 'Port-Gentil', 'Oyem', 'Franceville', 'Mouila'][$i % 5]]);
@@ -147,7 +148,8 @@ class DemoSchool
 
             $aicha = Student::query()->where('school_id', $school->id)->where('uid', 'e0')->firstOrFail();
             $teacher = Staff::query()->where('school_id', $school->id)->where('uid', 't1')->firstOrFail();
-            foreach ([['enseignant', 'M. Nguema', $teacher->invite_code], ['parent', 'Papa Mba', $aicha->parent_code], ['élève', 'Aïcha Mba', $aicha->student_code]] as [$role, $name, $invite]) {
+            $censeur = Staff::query()->where('school_id', $school->id)->where('uid', 't8')->firstOrFail();
+            foreach ([['enseignant', 'M. Nguema', $teacher->invite_code], ['censeur', 'M. Mouketou', $censeur->invite_code], ['parent', 'Papa Mba', $aicha->parent_code], ['élève', 'Aïcha Mba', $aicha->student_code]] as [$role, $name, $invite]) {
                 $this->accounts->register(['phone' => self::PHONES[$role], 'code' => self::CODE, 'name' => $name, 'invite' => $invite]);
             }
 
