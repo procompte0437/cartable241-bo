@@ -32,7 +32,8 @@ use Illuminate\Support\Str;
  * en cas de conflit la modification la plus récente gagne.
  *
  * En plus, ici, chacun n'a pas les mêmes droits : la direction voit et modifie
- * tout, un enseignant seulement ses matières et ses classes. Toute ligne non
+ * tout, un enseignant seulement ses matières et ses classes, où il peut corriger
+ * le nom d'un élève qui s'est inscrit lui-même. Toute ligne non
  * autorisée est refusée (« rejected ») et le téléphone l'annule.
  */
 class SyncService
@@ -70,7 +71,7 @@ class SyncService
         'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
         'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at', 'room'],
         'programs' => ['course_uid', 'year', 'chapters'],
-        'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_name', 'parent_phone', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash'],
+        'students' => ['class_uid', 'matricule', 'last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'parent_name', 'parent_phone', 'parent_code', 'student_code', 'parents', 'has_account', 'photo_hash', 'self_signup'],
         'evaluations' => ['course_uid', 'year', 'term', 'title', 'held_on', 'max', 'weight'],
         'grades' => ['eval_uid', 'student_uid', 'value', 'absent'],
         'absences' => ['student_uid', 'class_uid', 'day', 'slot', 'kind', 'justified', 'reason', 'parent_reason'],
@@ -291,6 +292,9 @@ class SyncService
                 $values['parent_key'] = SiblingService::key($values['parent_phone']);
             }
         }
+        if ($table === 'students' && $this->scope !== null) {
+            $values = array_intersect_key($values, ['last_name' => true, 'first_name' => true]); // un enseignant corrige le nom, rien d'autre
+        }
         if ($table === 'absences' && $this->scope !== null) {
             unset($values['justified'], $values['reason']); // seule la direction justifie
         }
@@ -419,6 +423,7 @@ class SyncService
         $class = fn (?string $c) => $c !== null && in_array($c, $this->scope['classes'], true);
 
         return match ($table) {
+            'students' => $record && ! $record->deleted && $record->self_signup && $class($record->class_uid) && (! $deleted || ! $this->hasGrades($record)),
             'programs' => $course($v['course_uid']),
             'evaluations' => $course($v['course_uid']) && (! $record || $course($record->course_uid)),
             'grades' => $course($refs['evaluations']->get($v['eval_uid'])->course_uid) && $class($student->class_uid),
@@ -427,6 +432,12 @@ class SyncService
             'notices' => $v['audience'] === 'class' && $class($v['class_uid']) && (! $record || $record->author_uid === $this->me->uid),
             default => false,
         };
+    }
+
+    /** Un enseignant retire une fausse inscription, jamais un élève déjà noté. */
+    private function hasGrades(SchoolRecord $student): bool
+    {
+        return Grade::query()->where('school_id', $this->school->id)->where('student_uid', $student->uid)->where('deleted', false)->exists();
     }
 
     /** Nettoie une ligne venue du téléphone. Null si elle est inutilisable. */

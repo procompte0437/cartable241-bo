@@ -152,6 +152,22 @@ class CartableTest extends TestCase
         $this->assertArrayNotHasKey('parent_phone', $this->sync($prof)->json('rows.students.0'));
     }
 
+    public function test_a_parent_code_fills_the_registration_form(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'class_uid' => 'k6', 'last_name' => 'Abessole', 'parent_name' => 'Mme Abessole', 'parent_phone' => '+241 77 12 34 56']]]);
+        $student = $this->student('a');
+        $invite = fn (string $code) => $this->postJson('/api/app/invite', ['invite' => $code])->assertOk()->json('parent');
+
+        $this->assertSame(['name' => 'Mme Abessole', 'phone' => '077123456'], $invite($student->parent_code));
+        $this->assertNull($invite($student->student_code), 'l\'élève ne reçoit pas le numéro de son parent');
+        $this->assertNull($invite($this->student('b')->parent_code), 'parent non renseigné');
+
+        // L'autre parent s'inscrit après : il écrit ses propres informations.
+        $this->register('077123456', 'Mme Abessole', ['invite' => $student->parent_code]);
+        $this->assertNull($invite($student->parent_code));
+    }
+
     public function test_correcting_the_parent_phone_removes_the_access_given_by_mistake(): void
     {
         $this->setUpSchool();
@@ -801,5 +817,85 @@ class CartableTest extends TestCase
         $students = array_column($this->sync($prof)->json('rows.students'), 'photo_hash', 'uid');
         $this->assertSame($hash, $students['a']);
         $this->api($prof, 'GET', "/schools/{$this->school->id}/students/a/photo")->assertOk();
+    }
+
+    private function signup(string $class, string $last, string $first, string $uid = 'eabcdefgh1', array $more = [])
+    {
+        return $this->withHeaders(['Accept' => 'application/json'])->post("/api/app/places/schools/{$this->school->id}/students", $more + [
+            'uid' => $uid, 'class' => $class, 'last_name' => $last, 'first_name' => $first, 'photo' => UploadedFile::fake()->image('moi.jpg', 300, 400),
+        ]);
+    }
+
+    public function test_a_student_registers_alone_with_a_photo(): void
+    {
+        $prof = $this->setUpSchool();
+        $list = $this->getJson("/api/app/places/schools/{$this->school->id}/classes")->assertOk();
+        $this->assertSame([['uid' => 'k5', 'name' => '5e', 'level' => null], ['uid' => 'k6', 'name' => '6e', 'level' => null]], $list->json('classes'));
+        $cursor = $this->sync($prof)->json('cursor');
+
+        $this->signup('k6', 'Nze', 'Prisca')->assertCreated()->assertJsonMissingPath('student');
+        $this->signup('k6', 'Nze', 'Prisca')->assertCreated(); // réponse perdue : le téléphone renvoie
+        $this->assertSame(1, Student::query()->where('last_name', 'Nze')->count());
+
+        $row = $this->sync($prof, [], $cursor, null)->json('rows.students');
+        $row = collect($row)->firstWhere('uid', 'eabcdefgh1');
+        $this->assertTrue($row['self_signup']);
+        $this->assertNotNull($row['photo_hash']);
+        $this->assertArrayNotHasKey('parent_code', $row);
+        $this->withToken($prof)->get("/api/app/schools/{$this->school->id}/students/eabcdefgh1/photo")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+    }
+
+    public function test_a_registration_completes_the_list_of_the_school_without_duplicates(): void
+    {
+        $this->setUpSchool();
+        $this->sync($this->boss, ['students' => [['uid' => 'd', 'class_uid' => 'k6', 'last_name' => 'MBA', 'first_name' => 'Aïcha']]])->assertOk();
+
+        $this->signup('k6', 'Aicha', 'Mba')->assertCreated(); // nom et prénom inversés
+        $this->assertNotNull($this->student('d')->photo_hash);
+        $this->assertFalse($this->student('d')->self_signup);
+        $this->assertFalse(Student::query()->where('uid', 'eabcdefgh1')->exists());
+
+        $hash = $this->student('d')->photo_hash;
+        $this->signup('k6', 'Mba', 'Aïcha', 'eabcdefgh2')->assertStatus(422);
+        $this->assertSame($hash, $this->student('d')->photo_hash, 'personne ne remplace la photo d\'un autre');
+        $this->signup('k5', 'Mba', 'Aïcha', 'eabcdefgh3')->assertCreated(); // homonyme dans une autre classe
+    }
+
+    public function test_a_registration_is_refused_when_it_makes_no_sense(): void
+    {
+        $this->setUpSchool();
+        $this->signup('inconnue', 'Nze', 'Prisca')->assertStatus(422);
+        $this->signup('k6', '123', 'Prisca')->assertStatus(422);
+        $this->signup('k6', 'Nze', 'Prisca', 'a')->assertStatus(422);
+        $this->signup('k6', 'Nze', 'Prisca', 'eabcdefgh1', ['photo' => UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')])->assertStatus(422);
+
+        $this->school->refresh()->update(['trial_started_at' => now()->subYear(), 'trial_days' => 1]);
+        $this->signup('k6', 'Nze', 'Prisca')->assertStatus(422);
+        $this->getJson("/api/app/places/schools/{$this->school->id}/classes")->assertStatus(422);
+        $this->assertSame(4, Student::query()->count());
+    }
+
+    public function test_a_teacher_corrects_a_name_and_removes_a_false_registration(): void
+    {
+        $prof = $this->setUpSchool();
+        $this->signup('k6', 'Nzz', 'Prisca')->assertCreated();
+        $this->signup('k5', 'Autre', 'Classe', 'eabcdefgh2')->assertCreated();
+        $me = 'eabcdefgh1';
+
+        $this->sync($prof, ['students' => [['uid' => $me, 'class_uid' => 'k5', 'last_name' => 'Nzé', 'first_name' => 'Prisca', 'matricule' => 'X', 'parent_phone' => '060000003']]])->assertJsonPath('rejected', []);
+        $student = $this->student($me);
+        $this->assertSame(['Nzé', 'k6', null, null, true], [$student->last_name, $student->class_uid, $student->matricule, $student->parent_phone, $student->self_signup]);
+
+        $rejected = fn (string $uid, bool $deleted) => $this->sync($prof, ['students' => [['uid' => $uid, 'last_name' => 'Zzz', 'deleted' => $deleted]]])->json('rejected.0.uid');
+        $this->assertSame('eabcdefgh2', $rejected('eabcdefgh2', false), 'pas sa classe');
+        $this->assertSame('a', $rejected('a', true), 'inscrit par l\'école');
+        $this->assertSame('nouveau', $rejected('nouveau', false), 'il n\'inscrit pas lui-même');
+
+        $this->sync($prof, $this->eval('v1', 'cma', [$me => 12]))->assertJsonPath('rejected', []);
+        $this->assertSame($me, $rejected($me, true), 'déjà noté');
+        Grade::query()->where('student_uid', $me)->update(['deleted' => true]);
+        $this->assertNull($rejected($me, true));
+        $this->assertTrue($this->student($me)->deleted);
+        $this->assertSame(0, DB::table('photos_eleves')->where('student_id', $student->id)->count());
     }
 }

@@ -10,7 +10,7 @@ class Student extends SchoolRecord
 
     protected function fieldCasts(): array
     {
-        return ['parents' => 'integer', 'has_account' => 'boolean'];
+        return ['parents' => 'integer', 'has_account' => 'boolean', 'self_signup' => 'boolean'];
     }
 
     public function links(): HasMany

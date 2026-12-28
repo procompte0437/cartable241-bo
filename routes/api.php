@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\FamilyController;
 use App\Http\Controllers\Api\PlaceController;
 use App\Http\Controllers\Api\SchoolController;
+use App\Http\Controllers\Api\SignupController;
 use Illuminate\Support\Facades\Route;
 
 // Application mobile : comptes par téléphone + code, données synchronisées.
@@ -17,6 +18,12 @@ Route::prefix('app')->group(function () {
 
     Route::get('/places', PlaceController::class)->middleware('throttle:60,1,listes');
     Route::get('/places/schools', [PlaceController::class, 'schools'])->middleware('throttle:60,1,listes');
+
+    // Un élève s'inscrit avec sa photo. Toute une classe peut passer par la même connexion.
+    Route::prefix('places/schools/{school}')->whereNumber('school')->group(function () {
+        Route::get('/classes', [SignupController::class, 'classes'])->middleware('throttle:60,1,classes');
+        Route::post('/students', [SignupController::class, 'store'])->middleware('throttle:40,1,inscription');
+    });
 
     Route::middleware('app.account')->group(function () {
         Route::get('/me', [AccountController::class, 'me']);

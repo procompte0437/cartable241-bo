@@ -232,6 +232,24 @@ class AccountService
         return ['type' => $found[0], 'record' => $found[1]];
     }
 
+    /**
+     * Nom et téléphone écrits par l'école, pour remplir l'inscription du parent. Rien si ce numéro
+     * a déjà un compte : c'est alors l'autre parent qui s'inscrit, avec ses propres informations.
+     *
+     * @return array{name: ?string, phone: string}|null
+     */
+    public function parentToRegister(Student $student): ?array
+    {
+        if ($student->parent_key === null) {
+            return null;
+        }
+        $phone = self::normalizePhone((string) $student->parent_phone);
+        $local = preg_match('/^(\+|00)?241/', $phone) ? '0'.$student->parent_key : $phone; // le numéro qu'il tapera pour se connecter
+        $known = Account::query()->whereIn('phone', [$phone, $local, '+241'.$student->parent_key, '0'.$student->parent_key])->exists();
+
+        return $known ? null : ['name' => $student->parent_name, 'phone' => $local];
+    }
+
     /** Rattache le compte grâce à un code. Renvoie l'espace à ouvrir. */
     public function join(Account $account, string $code): string
     {

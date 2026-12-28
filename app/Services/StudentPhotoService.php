@@ -7,7 +7,7 @@ use App\Models\Student;
 use App\Support\Thumbnail;
 use Illuminate\Support\Facades\DB;
 
-/** Photo d'un élève, envoyée par la direction ou par un de ses parents. */
+/** Photo d'un élève, envoyée par la direction, par un de ses parents ou par l'élève quand il s'inscrit. */
 class StudentPhotoService
 {
     /** Enregistre la photo et renvoie son empreinte ; les téléphones de l'école la reçoivent à leur prochaine synchronisation. */

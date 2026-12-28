@@ -2,10 +2,10 @@
 
 namespace App\Support;
 
-/** Recadre une photo en carré 240×240 et la réencode en JPEG. */
+/** Recadre une photo en carré 480×480 et la réencode en JPEG. */
 class Thumbnail
 {
-    public static function make(string $path, int $size = 240): ?string
+    public static function make(string $path, int $size = 480): ?string
     {
         $raw = @file_get_contents($path);
         if ($raw === false) {

@@ -70,6 +70,7 @@ class AccountController extends Controller
                 'school' => $record->school->name,
                 'name' => $invite['type'] === 'staff' ? $record->name : $record->fullName(),
                 'children' => $invite['type'] === 'parent' ? $this->children($record) : [],
+                'parent' => $invite['type'] === 'parent' ? $this->accounts->parentToRegister($record) : null,
             ]);
         });
     }
