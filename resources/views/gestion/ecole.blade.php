@@ -2,7 +2,7 @@
 @section('title', $school->name)
 @section('content')
 <a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
-<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div>@include('gestion._statut')</div>
+<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div><div class="row">@if ($school->owner_id)<a class="btn gold" href="{{ route('gestion.ecole.eleves', $school) }}">Importer des élèves</a>@endif @include('gestion._statut')</div></div>
 <div class="grid g4" style="margin-bottom:18px">
   <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->inDirectory() ? '—' : $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->inDirectory() ? 'l\'essai démarre à l\'inscription' : ($school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)') }}</i></div>
   <div class="card kpi"><small>Élèves</small><b>{{ $school->students_count }}</b><i>{{ $school->classes_count }} classe(s)</i></div>

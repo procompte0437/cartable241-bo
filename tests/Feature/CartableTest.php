@@ -383,6 +383,53 @@ class CartableTest extends TestCase
         $this->post("/gestion/comptes/{$account->id}/code")->assertSessionHas('newCode');
     }
 
+    public function test_the_console_imports_students(): void
+    {
+        $this->setUpSchool();
+        $url = "/gestion/ecoles/{$this->school->id}/eleves";
+        $this->get($url)->assertRedirect('/gestion/connexion');
+        $this->postJson($url, ['rows' => [['last_name' => 'Intrus']], 'save' => true])->assertUnauthorized();
+        $this->actingAs(User::factory()->create());
+        $this->get($url)->assertOk()->assertSee('Importer des élèves');
+
+        $before = $this->school->students()->count();
+        $class = $this->school->classes()->first();
+        $full = ['last_name' => 'Nzamba', 'first_name' => 'Éloïse', 'class' => '2nde Z', 'sex' => 'F', 'birth_date' => '2010-03-12', 'birth_place' => 'Oyem', 'matricule' => 'Z-1', 'parent_phone' => '077 90 90 90', 'parent_name' => 'M. Nzamba'];
+        $rows = [
+            $full,
+            ['last_name' => 'Nzamba', 'first_name' => 'Junior', 'class' => '2ND Z', 'parent_phone' => '+241 77 90 90 90', 'birth_date' => '2010-02-31', 'sex' => 'X'],
+            ['last_name' => 'Éloïse', 'first_name' => 'NZAMBA', 'class' => '2 Z'],
+            ['last_name' => 'Nzamba', 'first_name' => 'Junior', 'class' => '2nde Z', 'birth_place' => 'Oyem'],
+            ['last_name' => 'Sansclasse'], ['last_name' => '12'], 'illisible',
+        ];
+        $expected = ['added' => 2, 'completed' => 0, 'same' => 2, 'no_class' => 1, 'classes' => ['2nde Z']];
+        $this->postJson($url, ['rows' => $rows, 'save' => false])->assertOk()->assertExactJson($expected);
+        $this->assertSame($before, $this->school->students()->count()); // vérifier n'enregistre rien
+
+        $first = $this->sync($this->boss);
+        $this->postJson($url, ['rows' => $rows, 'save' => true])->assertOk()->assertExactJson($expected);
+        $new = Student::query()->where('matricule', 'Z-1')->firstOrFail();
+        $this->assertSame(['F', '2010-03-12', 'Oyem', 'M. Nzamba'], [$new->sex, substr((string) $new->birth_date, 0, 10), $new->birth_place, $new->parent_name]);
+        $brother = Student::query()->where('first_name', 'Junior')->where('last_name', 'Nzamba')->firstOrFail();
+        $this->assertSame([$new->class_uid, $new->parent_key, 'M. Nzamba', null, null], [$brother->class_uid, $brother->parent_key, $brother->parent_name, $brother->birth_date, $brother->sex]);
+        $this->assertNotNull($new->parent_code);
+
+        // Les téléphones de l'école reçoivent la classe et les élèves.
+        $sync = $this->sync($this->boss, [], $first->json('cursor'), $first->json('scope'))->assertOk();
+        $this->assertCount(1, $sync->json('rows.classes'));
+        $this->assertCount(2, $sync->json('rows.students'));
+
+        // Rejouée, la liste ne crée pas de doublon et ne remplace rien.
+        $this->postJson($url, ['rows' => [['last_name' => 'Autre', 'matricule' => 'z 1', 'birth_place' => 'Bitam'], ['last_name' => 'Nzamba', 'first_name' => 'Junior', 'class' => '2nde Z', 'sex' => 'M', 'matricule' => 'Z-2'], ['last_name' => 'Sansclasse']], 'fallback' => $class->uid, 'save' => true])
+            ->assertJson(['added' => 1, 'completed' => 1, 'same' => 1, 'no_class' => 0]);
+        $this->assertSame(['Nzamba', 'Oyem'], [$new->refresh()->last_name, $new->birth_place]);
+        $this->assertSame(['M', 'Z-2'], [$brother->refresh()->sex, $brother->matricule]);
+        $this->assertSame($before + 3, $this->school->students()->count());
+
+        $free = School::query()->create(['name' => 'Lycée libre', 'year' => $this->school->year, 'city' => 'Oyem', 'trial_started_at' => now()]);
+        $this->get("/gestion/ecoles/{$free->id}/eleves")->assertNotFound();
+    }
+
     public function test_the_demo_school_builds(): void
     {
         $this->artisan('cartable:demo')->assertSuccessful();

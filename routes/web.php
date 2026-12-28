@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Gestion\ConsoleController;
 use App\Http\Controllers\Gestion\ReferentielController;
+use App\Http\Controllers\Gestion\StudentImportController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/gestion');
@@ -23,6 +24,9 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/ecoles/{school}/suspendre', [ConsoleController::class, 'blockSchool'])->name('ecole.suspendre');
         Route::post('/ecoles/{school}/ville', [ConsoleController::class, 'place'])->name('ecole.ville');
         Route::post('/ecoles/{school}/note', [ConsoleController::class, 'note'])->name('ecole.note');
+
+        Route::get('/ecoles/{school}/eleves', [StudentImportController::class, 'form'])->name('ecole.eleves');
+        Route::post('/ecoles/{school}/eleves', [StudentImportController::class, 'store'])->name('ecole.eleves.store');
 
         Route::get('/comptes', [ConsoleController::class, 'accounts'])->name('comptes');
         Route::get('/comptes/{account}', [ConsoleController::class, 'account'])->name('compte');

@@ -62,7 +62,7 @@ class SignupService
     }
 
     /** « Aïcha MBA » et « Mba Aïcha » sont la même personne. */
-    private static function nameKey(string $name): string
+    public static function nameKey(string $name): string
     {
         $words = explode('-', Str::slug($name));
         sort($words);

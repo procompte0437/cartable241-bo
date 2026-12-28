@@ -12,6 +12,7 @@
 --ok:#167A4A;--okbg:#E1F4EA;--warn:#946300;--warnbg:#FFF1C9;--bad:#B0281C;--badbg:#FCE6E2;--off:#5A5560;--offbg:#EEECF2;--r:18px;
 --sh:0 1px 2px rgba(14,35,64,.04),0 8px 24px -12px rgba(14,35,64,.12)}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 body{background:radial-gradient(1200px 500px at 100% -10%,#D9E8FA 0%,transparent 60%),var(--bg)}
 a{color:inherit}
