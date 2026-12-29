@@ -32,10 +32,10 @@
     <div class="card"><h2>Province et ville</h2>
       <form method="post" action="{{ route('gestion.ecole.ville', $school) }}">@csrf @include('gestion._lieu')</form>
     </div>
-    <div class="card"><h2>Accès</h2><div class="row">
+    @if (! $school->inDirectory() || $school->blocked)<div class="card"><h2>Accès</h2><div class="row">
       <form method="post" action="{{ route('gestion.ecole.terminer', $school) }}" onsubmit="return confirm('Terminer l\'accès de cette école ?')">@csrf<button class="btn bad">Terminer l'accès</button></form>
-      <form method="post" action="{{ route('gestion.ecole.suspendre', $school) }}" onsubmit="return confirm('Confirmer ?')">@csrf<button class="btn bad">{{ $school->blocked ? 'Réactiver' : 'Suspendre' }}</button></form>
-    </div></div>
+      @include('gestion._ouverture')
+    </div></div>@endif
   </div>
 </div>
 @endsection

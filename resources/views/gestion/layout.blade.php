@@ -132,7 +132,22 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .back{display:inline-flex;align-items:center;gap:6px;color:var(--mut);text-decoration:none;font-weight:600;margin-bottom:10px}
 .back:hover{color:var(--ink)}
 .avatar{width:58px;height:58px;border-radius:18px;background:linear-gradient(135deg,#F6D46A,#C9971A);display:grid;place-items:center;font-weight:800;font-size:22px;flex:none;box-shadow:0 10px 24px -12px rgba(201,151,26,.8)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.tabs a{padding:10px 18px;text-decoration:none;font-weight:700;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs a:hover{color:var(--ink)}
+.tabs a.on{color:var(--ink);border-color:var(--gold)}
+td.acts{position:relative;z-index:1;width:1%}
+td.acts>div{display:flex;gap:6px;justify-content:flex-end;align-items:center}
+td.acts .btn{padding:8px 12px;font-size:13px}
+.btn.ico{padding:8px!important}
+dialog{border:0;border-radius:18px;padding:24px;width:min(420px,calc(100vw - 32px));box-shadow:0 30px 80px -20px rgba(14,35,64,.5);color:var(--ink);margin:auto!important}
+dialog::backdrop{background:rgba(14,35,64,.45)}
+dialog h2{margin:0 0 4px}
+dialog label.f{margin-top:14px}
+dialog input,dialog select{width:100%}
+dialog .row.end{margin-top:18px;justify-content:flex-end}
 .topbar{display:none}
+@media(max-width:1180px){.hide-md{display:none}}
 @media(max-width:1180px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:1fr}}
 @media(max-width:860px){
   .shell{grid-template-columns:1fr}
@@ -147,6 +162,12 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
   .g2,.g4,.refs{grid-template-columns:1fr}
   .head h1{font-size:26px}
   .hide-sm{display:none}
+  table:has(td.acts) thead{display:none}
+  tr:has(>td.acts){display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}
+  tr:has(>td.acts)>td{border:0;padding:6px 10px}
+  tr:has(>td.acts)>td.hide-sm,tr:has(>td.acts)>td.hide-md{display:none}
+  tr:has(>td.acts)>td:first-child{flex:1 1 180px;min-width:0}
+  tr:has(>td.acts)>td.acts{flex:1 0 100%}
 }
 </style>
 </head>
@@ -170,7 +191,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     <a class="nav" href="{{ route('gestion.ecoles', ['statut' => 'expire']) }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Abonnements expirés</a>
     <div class="sect">Configuration</div>
-    <a class="nav {{ request()->routeIs('gestion.referentiels') ? 'on' : '' }}" href="{{ route('gestion.referentiels') }}">
+    <a class="nav {{ request()->routeIs('gestion.referentiels*') ? 'on' : '' }}" href="{{ route('gestion.referentiels') }}">
       <svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Référentiels</a>
     <a class="nav {{ request()->routeIs('gestion.reglages') ? 'on' : '' }}" href="{{ route('gestion.reglages') }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Réglages</a>
@@ -188,5 +209,21 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
     @yield('content')
   </main>
 </div>
+<script>
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close]')) return e.target.closest('dialog').close()
+  const b = e.target.closest('[data-open]')
+  if (!b) return
+  const box = document.getElementById(b.dataset.open)
+  if (b.dataset.action) box.querySelector('form').action = b.dataset.action
+  if (b.dataset.title) box.querySelector('h2').textContent = b.dataset.title
+  for (const [k, v] of Object.entries(JSON.parse(b.dataset.fill || '{}'))) {
+    const field = box.querySelector(`[name="${k}"],[data-${k}]`)
+    if (field) { field.value = v ?? ''; field.dispatchEvent(new Event('change')) }
+  }
+  box.showModal()
+})
+document.addEventListener('submit', (e) => { if (e.target.dataset.ask && !confirm(e.target.dataset.ask)) e.preventDefault() })
+</script>
 </body>
 </html>

@@ -20,6 +20,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class CartableTest extends TestCase
@@ -395,6 +396,109 @@ class CartableTest extends TestCase
         $this->post("/gestion/comptes/{$account->id}/code")->assertSessionHas('newCode');
     }
 
+    public function test_the_console_searches_and_filters(): void
+    {
+        $this->setUpSchool();
+        $this->seed();
+        $this->actingAs(User::factory()->create());
+        $names = fn (string $query) => collect($this->get('/gestion/ecoles?'.$query)->assertOk()->viewData('schools')->items())->pluck('name');
+
+        foreach (['lycee national leon', 'LEON lycée', 'mba national libreville'] as $q) {
+            $this->assertContains('Lycée National Léon Mba', $names('q='.urlencode($q)), $q);
+        }
+        $this->assertCount(0, $names('q='.urlencode('%').'zzz'));
+        $hits = $names('q='.urlencode('lycée n'))->map(fn ($n) => preg_match('/-n/', Str::slug($n)));
+        $this->assertSame(1, $hits->first());
+        $this->assertSame($hits->sortDesc()->values()->all(), $hits->all()); // le nom passe avant la ville
+        $this->assertSame([$this->school->name], $names('eleves=avec')->all());
+        $this->assertNotContains($this->school->name, $names('eleves=sans&q='.urlencode($this->school->name)));
+        $this->assertSame($names('tri=nom')->all(), $names('tri=nom')->sortBy(fn ($n) => Str::slug($n))->values()->all());
+        foreach (['fin', 'synchro', 'eleves'] as $sort) {
+            $this->assertSame($this->school->name, $names('tri='.$sort)->first(), $sort);
+        }
+
+        $boss = Account::query()->findOrFail($this->school->owner_id);
+        $boss->update(['name' => 'Hélène Obiang', 'phone' => '060000077']);
+        $found = fn (string $query) => $this->get('/gestion/comptes?'.$query)->assertOk()->viewData('accounts')->pluck('id')->all();
+        foreach (['helene', 'obiang hélène', '060 00 00 77', '+241 60 00 00 77', '0077'] as $q) {
+            $this->assertSame([$boss->id], $found('q='.urlencode($q)), $q);
+        }
+        $this->assertContains($boss->id, $found('role=direction&etat=actif'));
+        $this->assertNotContains($boss->id, $found('role=famille'));
+        $this->assertNotContains($boss->id, $found('role=aucun'));
+        $this->assertSame([], $found('etat=suspendu'));
+        $boss->update(['blocked' => true]);
+        $this->assertSame([$boss->id], $found('etat=suspendu'));
+    }
+
+    public function test_the_console_opens_closes_edits_and_deletes_schools(): void
+    {
+        $this->setUpSchool();
+        $this->seed();
+        $this->actingAs(User::factory()->create());
+        $url = "/gestion/ecoles/{$this->school->id}";
+        $taken = fn (int $id) => collect($this->getJson('/api/app/places/schools')->json('schools'))->firstWhere('id', $id)['taken'];
+        foreach (['', '/ecoles', '/comptes'] as $tab) {
+            $this->get('/gestion/referentiels'.$tab)->assertOk()->assertSeeInOrder(['Provinces', 'Comptes', 'Écoles']);
+        }
+
+        $this->post("$url/ouverture", ['open' => 0])->assertSessionHas('ok');
+        $this->assertFalse($taken($this->school->id), 'elle reste dans la liste, fermée');
+        $this->getJson("/api/app/places/schools/{$this->school->id}/classes")->assertStatus(422);
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}/sync")->assertForbidden();
+        $this->get('/gestion/ecoles?statut=bloque')->assertOk()->assertSee($this->school->name)->assertSee('Fermée');
+        $this->post("$url/ouverture", ['open' => 1])->assertSessionHas('ok');
+        $this->assertTrue($taken($this->school->id));
+
+        $city = City::query()->where('name', 'Oyem')->firstOrFail();
+        $entry = School::query()->where('name', 'Lycée National Léon Mba')->firstOrFail();
+        $this->put($url, ['name' => 'lycee national leon mba', 'city_id' => $entry->city_id])->assertSessionHasErrors('name');
+        $this->put($url, ['name' => 'École Corrigée', 'city_id' => $city->id, 'phone' => '011000000'])->assertSessionHas('ok');
+        $this->assertSame(['École Corrigée', 'Oyem', '011000000'], array_values($this->school->refresh()->only(['name', 'city', 'phone'])));
+        $this->put("/gestion/ecoles/{$entry->id}", ['name' => 'Lycée Léon Mba', 'city_id' => $entry->city_id])->assertSessionHas('ok');
+        $this->assertTrue($entry->refresh()->inDirectory(), 'la corriger ne l\'ouvre pas');
+
+        $this->delete($url)->assertSessionHas('error'); // elle a des élèves
+        $this->assertModelExists($this->school);
+        $this->delete("/gestion/ecoles/{$entry->id}")->assertSessionHas('ok');
+        $this->assertModelMissing($entry);
+
+        $this->post('/gestion/ecoles', ['name' => 'École Sans Chef', 'city_id' => $city->id, 'head' => 'Mme X'])->assertSessionHasErrors('phone');
+        $this->post('/gestion/ecoles', ['name' => 'École Sans Chef', 'city_id' => $city->id])->assertSessionHas('ok');
+        $new = School::query()->where('name', 'École Sans Chef')->firstOrFail();
+        $this->assertFalse($taken($new->id));
+        $this->get('/gestion/comptes/nouveau?ecole='.$new->id)->assertRedirect("/gestion/ecoles/{$new->id}");
+        $this->get('/gestion/comptes/nouveau?ecole='.$this->school->id)->assertRedirect("$url/codes");
+        $this->post("/gestion/ecoles/{$new->id}/proviseur", ['head' => 'Mme X', 'phone' => '060000071'])->assertSessionHas('ok');
+        $this->assertTrue($taken($new->id));
+    }
+
+    public function test_the_console_edits_and_deletes_accounts(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        $boss = Account::query()->findOrFail($this->school->refresh()->owner_id);
+        $staff = Staff::query()->where('uid', 't1')->firstOrFail();
+        $prof = $staff->account;
+        $old = $prof->phone;
+
+        $this->put("/gestion/comptes/{$prof->id}", ['name' => 'Mme Corrigée', 'phone' => $boss->phone])->assertSessionHas('error');
+        $this->assertSame($old, $prof->refresh()->phone);
+        $staff->update(['name' => $prof->name]);
+        $this->put("/gestion/comptes/{$prof->id}", ['name' => 'Mme Corrigée', 'phone' => '060 00 00 99'])->assertSessionHas('ok');
+        $this->assertSame(['Mme Corrigée', '060000099'], [$prof->refresh()->name, $prof->phone]);
+        $this->assertSame('Mme Corrigée', $staff->refresh()->name);
+        $this->assertContains('t1', array_column($this->sync($this->boss)->json('rows.staff'), 'uid'));
+
+        $this->delete("/gestion/comptes/{$boss->id}")->assertSessionHas('error');
+        $this->assertModelExists($boss);
+        $code = $staff->invite_code;
+        $this->delete("/gestion/comptes/{$prof->id}")->assertSessionHas('ok');
+        $this->assertModelMissing($prof);
+        $this->assertNull($staff->refresh()->account_id);
+        $this->assertNotSame($code, $staff->invite_code);
+    }
+
     public function test_the_console_imports_students(): void
     {
         $this->setUpSchool();
@@ -648,7 +752,7 @@ class CartableTest extends TestCase
 
         $this->actingAs(User::factory()->create());
         $this->get('/gestion')->assertOk()->assertViewHas('total', 1)->assertViewHas('directory', $count - 1);
-        $this->get('/gestion/ecoles?statut=repertoire')->assertOk()->assertSee('Non inscrite');
+        $this->get('/gestion/ecoles?statut=repertoire')->assertOk()->assertSee('Pas encore ouverte');
         $entry = School::query()->where('name', 'Lycée National Léon Mba')->firstOrFail();
         $this->get("/gestion/ecoles/{$entry->id}")->assertOk()->assertSee('Estuaire');
 

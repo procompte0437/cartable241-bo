@@ -8,7 +8,6 @@
 @endphp
 <style>
 .sends{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-#contact{margin:auto}dialog{border:0;border-radius:18px;padding:24px;width:min(420px,calc(100vw - 32px));box-shadow:0 30px 80px -20px rgba(14,35,64,.5);color:var(--ink)}dialog::backdrop{background:rgba(14,35,64,.45)}dialog h2{margin:0 0 4px}
 </style>
 <div class="card noprint" id="envoi"><h2>Envoyer les codes</h2>
   <p class="mut">Chacun reçoit son code par SMS, et par e-mail s'il en a un. Le parent reçoit aussi le code de chaque enfant.</p>

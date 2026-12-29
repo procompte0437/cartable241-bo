@@ -11,10 +11,14 @@ use App\Models\Setting;
 use App\Models\Student;
 use App\Services\AccountService;
 use App\Services\BrevoService;
+use App\Services\SchoolAdminService;
+use App\Support\Search;
+use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use RuntimeException;
 
@@ -24,7 +28,11 @@ use RuntimeException;
  */
 class ConsoleController extends Controller
 {
-    public const STATUSES = ['essai' => 'En essai', 'abonne' => 'Abonnée', 'expire' => 'Expirée', 'bloque' => 'Suspendue', 'repertoire' => 'Non inscrite'];
+    public const STATUSES = ['essai' => 'En essai', 'abonne' => 'Abonnée', 'expire' => 'Expirée', 'bloque' => 'Fermée', 'repertoire' => 'Pas encore ouverte'];
+
+    public const SORTS = ['' => 'Plus récentes', 'nom' => 'Nom (A à Z)', 'fin' => 'Fin d\'accès proche', 'synchro' => 'Dernière synchro', 'eleves' => 'Plus d\'élèves'];
+
+    public const ROLES = ['direction' => 'Direction', 'censeur' => 'Censeurs', 'teacher' => 'Enseignants', 'famille' => 'Parents et élèves', 'aucun' => 'Sans rattachement'];
 
     public function __construct(private AccountService $accounts) {}
 
@@ -78,6 +86,8 @@ class ConsoleController extends Controller
     {
         $q = trim((string) $request->query('q', ''));
         $status = (string) $request->query('statut', '');
+        $students = (string) $request->query('eleves', '');
+        $sort = (string) $request->query('tri', '');
         $places = Province::tree();
         $province = $places->firstWhere('id', (int) $request->query('province'));
         $city = $province?->cities->firstWhere('id', (int) $request->query('ville'));
@@ -86,16 +96,27 @@ class ConsoleController extends Controller
             ->orderByRaw('case when owner_id is null and rev = 0 then 1 else 0 end')->orderByDesc('created_at')->orderBy('name')
             ->when($province, fn ($w) => $w->whereHas('place', fn ($x) => $x->where('province_id', $province->id)))
             ->when($city, fn ($w) => $w->where('city_id', $city->id))
-            ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->whereLike('name', "%$q%")->orWhereLike('city', "%$q%")->orWhereLike('phone', "%$q%")))
-            ->get();
+            ->when($students === 'avec', fn ($w) => $w->whereHas('students'))
+            ->when($students === 'sans', fn ($w) => $w->whereDoesntHave('students'))
+            ->get()
+            ->filter(fn (School $s) => Search::matches($q, [$s->name, $s->city, $s->place?->province->name, $s->owner?->name], [$s->phone, $s->owner?->phone]))->values();
         if (isset(self::STATUSES[$status])) {
             $rows = $rows->filter(fn (School $s) => $s->status() === $status)->values();
         }
+        $rows = match ($sort) {
+            'nom' => $rows->sortBy(fn (School $s) => Str::slug($s->name))->values(),
+            // Les écoles non inscrites n'ont pas de fin d'accès : elles restent à la fin.
+            'fin' => $rows->sortBy(fn (School $s) => $s->inDirectory() ? PHP_INT_MAX : $s->accessEndsAt()->getTimestamp())->values(),
+            'synchro' => $rows->sortByDesc(fn (School $s) => $s->last_sync_at?->getTimestamp() ?? 0)->values(),
+            'eleves' => $rows->sortByDesc('students_count')->values(),
+            // Le nom de l'école passe avant sa ville, sa province ou son proviseur.
+            default => $q === '' ? $rows : $rows->sortBy(fn (School $s) => Search::matches($q, [$s->name]) ? 0 : 1)->values(),
+        };
         $page = max(1, (int) $request->query('page', 1));
 
         return view('gestion.ecoles', [
             'schools' => new LengthAwarePaginator($rows->forPage($page, 25)->values(), $rows->count(), 25, $page, ['path' => $request->url(), 'query' => $request->query()]),
-            'q' => $q, 'status' => $status, 'places' => $places, 'province' => $province, 'city' => $city,
+            'q' => $q, 'status' => $status, 'places' => $places, 'province' => $province, 'city' => $city, 'students' => $students, 'sort' => $sort,
         ]);
     }
 
@@ -134,11 +155,24 @@ class ConsoleController extends Controller
         return back()->with('ok', 'Accès terminé : l\'école doit renouveler. Les familles gardent la lecture.');
     }
 
-    public function blockSchool(School $school): RedirectResponse
+    /** Fermée, plus personne n'y entre et les élèves ne s'y inscrivent plus ; rien n'est effacé. */
+    public function openSchool(Request $request, School $school): RedirectResponse
     {
-        $school->update(['blocked' => ! $school->blocked]);
+        $school->update(['blocked' => ! $request->validate(['open' => ['required', 'boolean']])['open']]);
 
-        return back()->with('ok', $school->blocked ? 'École suspendue.' : 'École réactivée.');
+        return back()->with('ok', $school->name.($school->blocked ? ' est fermée.' : ' est ouverte.'));
+    }
+
+    public function updateSchool(Request $request, School $school, SchoolAdminService $schools): RedirectResponse
+    {
+        $schools->save($school, $request->validate(SchoolAdminService::RULES + ['phone' => ['nullable', 'string', 'max:30']], SchoolAdminService::MESSAGES));
+
+        return back()->with('ok', $school->name.' est modifiée.');
+    }
+
+    public function destroySchool(School $school, SchoolAdminService $schools): RedirectResponse
+    {
+        return $this->attempt(fn () => $schools->destroy($school), $school->name.' est supprimée.');
     }
 
     public function place(Request $request, School $school): RedirectResponse
@@ -158,14 +192,56 @@ class ConsoleController extends Controller
     public function accounts(Request $request): View
     {
         $q = trim((string) $request->query('q', ''));
-        $digits = preg_replace('/\D+/', '', $q);
+        $role = (string) $request->query('role', '');
+        $state = (string) $request->query('etat', '');
+        // La recherche ignore les accents : on compare en PHP, puis on ne charge que la page demandée.
+        $ids = $q === '' ? null : Account::query()->toBase()->get(['id', 'name', 'phone'])
+            ->filter(fn ($a) => Search::matches($q, [$a->name], [$a->phone]))->pluck('id');
 
         return view('gestion.comptes', [
-            'q' => $q,
+            'q' => $q, 'role' => $role, 'state' => $state,
+            'schools' => School::query()->orderBy('name')->get(['id', 'name', 'city']),
             'accounts' => Account::query()->withCount(['staff', 'links'])->orderByDesc('created_at')
-                ->when($q !== '', fn ($w) => $w->where(fn ($x) => $x->whereLike('name', "%$q%")->when($digits !== '', fn ($y) => $y->orWhereLike('phone', "%$digits%"))))
+                ->when($ids !== null, fn ($w) => $w->whereIntegerInRaw('id', $ids))
+                ->when(in_array($role, ['direction', 'censeur', 'teacher'], true), fn ($w) => $w->whereHas('staff', fn ($x) => $x->where('role', $role)))
+                ->when($role === 'famille', fn ($w) => $w->whereHas('links'))
+                ->when($role === 'aucun', fn ($w) => $w->whereDoesntHave('staff')->whereDoesntHave('links'))
+                ->when($state === 'suspendu', fn ($w) => $w->where('blocked', true))
+                ->when($state === 'actif', fn ($w) => $w->where('blocked', false))
+                ->when($state === 'jamais', fn ($w) => $w->whereNull('last_sync_at'))
                 ->paginate(25)->withQueryString(),
         ]);
+    }
+
+    /** Un compte naît d'un code : on va là où l'école choisie le crée. */
+    public function newAccount(Request $request): RedirectResponse
+    {
+        $school = School::query()->findOrFail((int) $request->validate(['ecole' => ['required', 'integer']])['ecole']);
+
+        return redirect()->route($school->inDirectory() ? 'gestion.ecole' : 'gestion.ecole.codes', $school);
+    }
+
+    public function updateAccount(Request $request, Account $account, SchoolAdminService $schools): RedirectResponse
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:60'], 'phone' => ['nullable', 'string', 'max:30']], ['name.required' => 'Écrivez le nom.']);
+
+        return $this->attempt(fn () => $schools->saveAccount($account, $data['name'], $data['phone'] ?? null), 'Compte modifié.');
+    }
+
+    public function destroyAccount(Account $account, SchoolAdminService $schools): RedirectResponse
+    {
+        return $this->attempt(fn () => $schools->destroyAccount($account), 'Le compte de '.$account->name.' est supprimé.');
+    }
+
+    private function attempt(callable $work, string $done): RedirectResponse
+    {
+        try {
+            $work();
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('ok', $done);
     }
 
     public function account(Account $account): View

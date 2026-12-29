@@ -1,7 +1,7 @@
 @extends('gestion.layout')
 @section('title', 'Référentiels')
 @section('content')
-<div class="head"><div><div class="eyebrow">Configuration</div><h1>Référentiels</h1><p>Les provinces et les villes proposées à l'inscription d'une école.</p></div></div>
+@include('gestion._onglets')
 <div class="grid refs">
   <div class="card"><h2>Provinces <span class="mut sm">{{ $provinces->count() }}</span></h2>
     <nav class="reflist" aria-label="Provinces">
@@ -25,17 +25,10 @@
         <tbody>
         @foreach ($current->cities as $c)
           <tr>
-            <td><b>{{ $c->name }}</b>
-              <details class="edit"><summary>Modifier</summary>
-                <form method="post" action="{{ route('gestion.villes.update', $c) }}" class="row">@csrf @method('put')
-                  <input name="name" value="{{ $c->name }}" maxlength="60" aria-label="Nom de la ville" required>
-                  <select name="province_id" aria-label="Province">@foreach ($provinces as $p)<option value="{{ $p->id }}" @selected($p->is($current))>{{ $p->name }}</option>@endforeach</select>
-                  <button class="btn">Enregistrer</button>
-                </form>
-              </details>
-            </td>
-            <td>@if ($c->schools_count)<a href="{{ route('gestion.ecoles', ['province' => $current->id, 'ville' => $c->id]) }}">{{ $c->schools_count }}</a>@else<span class="mut">0</span>@endif</td>
-            <td class="num">@unless ($c->schools_count)<form method="post" action="{{ route('gestion.villes.destroy', $c) }}" onsubmit="return confirm('Supprimer cette ville ?')">@csrf @method('delete')<button class="btn bad" aria-label="Supprimer {{ $c->name }}">Supprimer</button></form>@endunless</td>
+            <td><b>{{ $c->name }}</b></td>
+            <td>@if ($c->schools_count)<a href="{{ route('gestion.referentiels.ecoles', ['province' => $current->id, 'ville' => $c->id]) }}">{{ $c->schools_count }}</a>@else<span class="mut">0</span>@endif</td>
+            <td class="acts"><div>@include('gestion._actions', ['dialog' => 'ville', 'label' => $c->name, 'update' => route('gestion.villes.update', $c),
+              'fill' => ['name' => $c->name, 'province_id' => $c->province_id], 'delete' => $c->schools_count ? null : route('gestion.villes.destroy', $c), 'ask' => 'Supprimer '.$c->name.' ?'])</div></td>
           </tr>
         @endforeach
         </tbody>
@@ -55,4 +48,10 @@
   <div class="card"><div class="empty">Ajoutez une première province, ou lancez « php artisan db:seed » pour charger celles du Gabon.</div></div>
   @endif
 </div>
+<dialog id="ville"><form method="post">@csrf @method('put')
+  <h2>Modifier la ville</h2>
+  <label class="f" for="v-name">Nom</label><input id="v-name" name="name" maxlength="60" required>
+  <label class="f" for="v-province">Province</label><select id="v-province" name="province_id" required>@foreach ($provinces as $p)<option value="{{ $p->id }}">{{ $p->name }}</option>@endforeach</select>
+  <div class="row end"><button class="btn out" type="button" data-close>Annuler</button><button class="btn gold">Enregistrer</button></div>
+</form></dialog>
 @endsection

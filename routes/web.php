@@ -27,7 +27,9 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/ecoles/{school}/essai', [ConsoleController::class, 'trial'])->name('ecole.essai');
         Route::post('/ecoles/{school}/renouveler', [ConsoleController::class, 'renew'])->name('ecole.renouveler');
         Route::post('/ecoles/{school}/terminer', [ConsoleController::class, 'stop'])->name('ecole.terminer');
-        Route::post('/ecoles/{school}/suspendre', [ConsoleController::class, 'blockSchool'])->name('ecole.suspendre');
+        Route::post('/ecoles/{school}/ouverture', [ConsoleController::class, 'openSchool'])->name('ecole.ouverture');
+        Route::put('/ecoles/{school}', [ConsoleController::class, 'updateSchool'])->name('ecole.modifier');
+        Route::delete('/ecoles/{school}', [ConsoleController::class, 'destroySchool'])->name('ecole.supprimer');
         Route::post('/ecoles/{school}/ville', [ConsoleController::class, 'place'])->name('ecole.ville');
         Route::post('/ecoles/{school}/note', [ConsoleController::class, 'note'])->name('ecole.note');
 
@@ -43,12 +45,17 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/ecoles/{school}/codes/{uid}', [AccessCodeController::class, 'renew'])->name('ecole.codes.renouveler');
 
         Route::get('/comptes', [ConsoleController::class, 'accounts'])->name('comptes');
+        Route::get('/comptes/nouveau', [ConsoleController::class, 'newAccount'])->name('compte.nouveau');
+        Route::put('/comptes/{account}', [ConsoleController::class, 'updateAccount'])->name('compte.modifier');
+        Route::delete('/comptes/{account}', [ConsoleController::class, 'destroyAccount'])->name('compte.supprimer');
         Route::get('/comptes/{account}', [ConsoleController::class, 'account'])->name('compte');
         Route::post('/comptes/{account}/code', [ConsoleController::class, 'resetCode'])->name('compte.code');
         Route::post('/comptes/{account}/appareils', [ConsoleController::class, 'devices'])->name('compte.appareils');
         Route::post('/comptes/{account}/suspendre', [ConsoleController::class, 'blockAccount'])->name('compte.suspendre');
 
         Route::get('/referentiels', [ReferentielController::class, 'index'])->name('referentiels');
+        Route::get('/referentiels/comptes', [ConsoleController::class, 'accounts'])->name('referentiels.comptes');
+        Route::get('/referentiels/ecoles', [ConsoleController::class, 'schools'])->name('referentiels.ecoles');
         Route::post('/provinces', [ReferentielController::class, 'storeProvince'])->name('provinces.store');
         Route::put('/provinces/{province}', [ReferentielController::class, 'updateProvince'])->name('provinces.update');
         Route::delete('/provinces/{province}', [ReferentielController::class, 'destroyProvince'])->name('provinces.destroy');

@@ -19,10 +19,10 @@ class PlaceController extends Controller
         ])]);
     }
 
-    /** Tous les établissements, avec leur ville. « taken » : il utilise déjà Cartable241. */
+    /** Tous les établissements, avec leur ville. « taken » : il est ouvert, les élèves peuvent s'y inscrire. */
     public function schools(): JsonResponse
     {
-        return response()->json(['schools' => School::query()->whereNotNull('city_id')->where('blocked', false)->orderBy('name')->get(['id', 'name', 'city_id', 'owner_id', 'rev'])
-            ->map(fn (School $s) => ['id' => $s->id, 'name' => $s->name, 'cityId' => $s->city_id, 'taken' => ! $s->inDirectory()])]);
+        return response()->json(['schools' => School::query()->whereNotNull('city_id')->orderBy('name')->get(['id', 'name', 'city_id', 'owner_id', 'rev', 'blocked'])
+            ->map(fn (School $s) => ['id' => $s->id, 'name' => $s->name, 'cityId' => $s->city_id, 'taken' => ! $s->inDirectory() && ! $s->blocked])]);
     }
 }
