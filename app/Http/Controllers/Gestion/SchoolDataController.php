@@ -28,6 +28,8 @@ class SchoolDataController extends Controller
 
     public const ROLES = ['teacher' => 'Enseignant', 'censeur' => 'Censeur', 'direction' => 'Direction'];
 
+    public const GROUPS = ['administration' => 'Administration', 'enseignants' => 'Enseignants'];
+
     private const PER_PAGE = 25;
 
     public function __construct(private SchoolDataService $data) {}
@@ -41,12 +43,14 @@ class SchoolDataController extends Controller
         $subjects = Subject::query()->where('school_id', $school->id)->where('deleted', false)->orderBy('position')->orderBy('name')->get();
         $courses = Course::query()->where('school_id', $school->id)->where('deleted', false)->get();
         $staff = $school->staff()->orderBy('name')->get();
+        $group = array_key_exists((string) $request->query('groupe'), self::GROUPS) ? $request->query('groupe') : null;
         $subjectNames = $subjects->pluck('name', 'uid');
 
         $rows = match ($table) {
             'classes' => $classes->filter(fn ($c) => Search::matches($q, [$c->name])),
             'matieres' => $subjects->filter(fn ($m) => Search::matches($q, [$m->name])),
-            'personnel' => $staff->filter(fn (Staff $t) => Search::matches($q, [$t->name, $t->roleName(), $t->email], [$t->phone])),
+            'personnel' => $staff->filter(fn (Staff $t) => Search::matches($q, [$t->name, $t->roleName(), $t->email], [$t->phone]))
+                ->when($group, fn (Collection $l) => $l->filter(fn (Staff $t) => $t->isTeacher() === ($group === 'enseignants')))->sortBy(fn (Staff $t) => $t->isTeacher() ? 1 : 0),
             'eleves' => $school->students()->when($chosen, fn ($w) => $w->where('class_uid', $chosen->uid))->orderBy('last_name')->orderBy('first_name')->get()
                 ->filter(fn (Student $x) => Search::matches($q, [$x->last_name, $x->first_name, $x->matricule, $x->parent_name], [$x->parent_phone])),
             'cours' => $courses->when($chosen, fn (Collection $c) => $c->where('class_uid', $chosen->uid))
@@ -56,7 +60,7 @@ class SchoolDataController extends Controller
 
         return view('gestion.donnees', [
             'missing' => $table === 'classes' ? $templates->missing($school) : collect(),
-            'school' => $school, 'table' => $table, 'q' => $q, 'classes' => $classes, 'chosen' => $chosen, 'subjects' => $subjects, 'courses' => $courses, 'staff' => $staff,
+            'school' => $school, 'table' => $table, 'q' => $q, 'group' => $group, 'groupSizes' => $staff->countBy(fn (Staff $t) => $t->isTeacher() ? 'enseignants' : 'administration'), 'classes' => $classes, 'chosen' => $chosen, 'subjects' => $subjects, 'courses' => $courses, 'staff' => $staff,
             'classNames' => $classes->pluck('name', 'uid'), 'subjectNames' => $subjectNames, 'staffNames' => $staff->pluck('name', 'uid'),
             'students' => $table === 'classes' ? $school->students()->toBase()->selectRaw('class_uid, count(*) as n')->groupBy('class_uid')->pluck('n', 'class_uid') : collect(),
             'rows' => new LengthAwarePaginator($rows->forPage($page, self::PER_PAGE)->values(), $rows->count(), self::PER_PAGE, $page, ['path' => $request->url(), 'query' => $request->query()]),
@@ -84,6 +88,14 @@ class SchoolDataController extends Controller
             'eleves' => $this->data->destroyStudent($school, $uid),
             'personnel' => $this->data->destroyStaff($school, $uid),
         }, 'Suppression faite.');
+    }
+
+    public function access(Request $request, School $school, string $uid): RedirectResponse
+    {
+        $this->ensureOwned($school);
+        $staff = $this->data->disableStaff($school, $uid, $request->boolean('disabled'));
+
+        return back()->with('ok', $staff->name.($staff->disabled ? ' est désactivé(e) et n\'a plus accès à l\'école.' : ' a de nouveau accès à l\'école, avec le même code.'));
     }
 
     private function save(Request $request, School $school, string $table, ?string $uid, string $done): RedirectResponse

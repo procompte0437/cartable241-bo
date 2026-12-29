@@ -1,0 +1,3 @@
+{{-- Désactiver ou réactiver une personne. $school, $person --}}
+<form method="post" action="{{ route('gestion.ecole.personnel.acces', [$school, $person->uid]) }}" @unless ($person->disabled) data-ask="Désactiver {{ $person->name }} ? Cette personne n'aura plus accès à l'école. Rien n'est effacé et vous pourrez la réactiver." @endunless>@csrf @method('put')<input type="hidden" name="disabled" value="{{ $person->disabled ? 0 : 1 }}">
+  <button class="btn out" aria-label="{{ $person->disabled ? 'Réactiver' : 'Désactiver' }} {{ $person->name }}">{{ $person->disabled ? 'Réactiver' : 'Désactiver' }}</button></form>

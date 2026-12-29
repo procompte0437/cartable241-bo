@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Absence;
 use App\Models\Account;
 use App\Models\City;
 use App\Models\ClassTemplate;
@@ -16,7 +17,10 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Models\User;
 use App\Services\AccountService;
+use App\Services\ClassTemplateService;
 use App\Services\CodeDeliveryService;
+use App\Services\StatisticsService;
+use Database\Seeders\ClassesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -529,7 +533,7 @@ class CartableTest extends TestCase
         $this->assertCount(16, $college);
         $this->assertSame(['6e A', '6e B', '6e C', '6e D', '5e A', '3e D'], [...array_slice($college, 0, 5), end($college)]);
         $lycee = $names($open('Lycée Neuf'));
-        $this->assertSame([...$college, '2nde S', '2nde LE', '1ère S', '1ère B', '1ère A1', '1ère A2', 'Tle A1', 'Tle A2', 'Tle B', 'Tle C', 'Tle D'], $lycee);
+        $this->assertSame([...$college, ...collect(['2nde S', '2nde LE', '1ère S', '1ère B', '1ère A1', '1ère A2'])->flatMap(fn (string $l) => ["$l A", "$l B", "$l C", "$l D"])->all(), 'Tle A1', 'Tle A2', 'Tle B', 'Tle C', 'Tle D'], $lycee);
         $this->assertSame([], $names($open('École Primaire')));
         $this->assertSame($college, $names($open('Institution Neuve', ['type' => 'college'])), 'le type choisi passe avant le nom');
 
@@ -542,6 +546,67 @@ class CartableTest extends TestCase
         $this->post("$url/classes-proposees", ['classes' => $ids])->assertSessionHas('ok'); // pas deux fois
         $this->assertSame(['6e', '6e A', '5e', '5e B', 'Tle D'], $names($this->school));
         $this->assertContains('Tle D', array_column($this->sync($this->boss)->json('rows.classes'), 'name'));
+    }
+
+    public function test_changing_the_classes_of_a_school_never_touches_another(): void
+    {
+        $city = City::query()->create(['name' => 'Oyem', 'province_id' => Province::query()->create(['name' => 'Woleu-Ntem'])->id]);
+        $this->actingAs(User::factory()->create());
+        [$one, $two] = array_map(function (string $name, string $phone) use ($city): School {
+            $this->post('/gestion/ecoles', ['name' => $name, 'city_id' => $city->id, 'head' => 'M. Obiang', 'phone' => $phone])->assertSessionHas('ok');
+
+            return School::query()->where('name', $name)->firstOrFail();
+        }, ['Lycée Un', 'Lycée Deux'], ['060000071', '060000072']);
+        $rows = fn (School $s): array => $s->classes()->orderBy('uid')->get(['uid', 'name', 'position', 'rev'])->toArray();
+        $names = fn (School $s): array => $s->classes()->orderBy('position')->pluck('name')->all();
+        $uid = fn (School $s, string $name): string => $s->classes()->where('name', $name)->value('uid');
+        $before = $rows($two);
+        $this->assertNotSame($uid($one, '6e A'), $uid($two, '6e A'));
+
+        // Renommer, supprimer, ajouter dans la première école.
+        $url = "/gestion/ecoles/{$one->id}/donnees/classes";
+        $this->put("$url/".$uid($one, '6e A'), ['name' => '6e Rouge'])->assertSessionHas('ok');
+        $this->delete("$url/".$uid($one, '6e B'))->assertSessionHas('ok');
+        $this->post($url, ['name' => '6e E'])->assertSessionHas('ok');
+        $this->put("/gestion/ecoles/{$one->id}/donnees/classes/".$uid($two, '6e A'), ['name' => 'Intrus'])->assertNotFound();
+        $this->assertSame(['6e C', '6e D', '6e E', '6e Rouge'], array_slice($names($one), 0, 4));
+        $this->assertSame($before, $rows($two));
+
+        // La liste proposée non plus ne change pas les écoles déjà ouvertes, ni le seeder rejoué.
+        $mine = $rows($one);
+        $level = Level::query()->where('name', '5e')->firstOrFail();
+        $this->put("/gestion/niveaux/{$level->id}", ['name' => 'Cinquième', 'cycle' => 'college', 'position' => 2])->assertSessionHas('ok');
+        $this->delete('/gestion/niveaux/'.Level::query()->where('name', '4e')->value('id'))->assertSessionHas('ok');
+        $this->seed(ClassesSeeder::class);
+        $this->assertSame([$mine, $before], [$rows($one), $rows($two)]);
+
+        // Une école qui supprime toutes ses classes ne les voit pas revenir.
+        foreach ($one->classes()->pluck('uid') as $class) {
+            $this->delete("$url/$class")->assertSessionHas('ok');
+        }
+        $this->seed(ClassesSeeder::class);
+        $this->assertSame([[], $before], [$rows($one), $rows($two)]);
+    }
+
+    public function test_the_classes_seeder_completes_open_schools_once(): void
+    {
+        $school = fn (string $name, int $rev = 1): School => School::query()->create(['name' => $name, 'rev' => $rev, 'year' => AccountService::currentYear(), 'trial_started_at' => now()]);
+        [$empty, $first, $used, $own, $closed] = [$school('CES Vide'), $school('Lycée Ouvert'), $school('Lycée Utilisé'), $school('Lycée Arrangé'), $school('Lycée du Répertoire', 0)];
+        $list = ClassTemplate::query()->with('level')->get()->filter(fn (ClassTemplate $c) => $c->level->cycle === 'college' || $c->name === $c->level->name)->pluck('id')->all();
+        app(ClassTemplateService::class)->add($first, $list);
+        app(ClassTemplateService::class)->add($used, $list);
+        app(ClassTemplateService::class)->add($own, ClassTemplate::query()->whereIn('name', ['2nde S', 'Tle D'])->pluck('id')->all());
+        $this->assertSame(27, $first->classes()->count());
+        Student::query()->create(['school_id' => $used->id, 'uid' => 'e1', 'class_uid' => $used->classes()->where('name', '2nde S')->value('uid'), 'last_name' => 'Obiang', 'first_name' => 'Luc', 'client_updated_at' => 1, 'rev' => 1]);
+        ClassTemplate::query()->where('name', '1ère B D')->update(['automatic' => false]);
+        ClassTemplate::query()->where('name', '6e D')->delete();
+
+        foreach ([1, 2] as $run) {
+            $this->seed(ClassesSeeder::class);
+            $this->assertSame([16, 44, 45, 2, 0], array_map(fn (School $s) => $s->classes()->count(), [$empty, $first, $used, $own, $closed]), "passage $run");
+        }
+        $this->assertSame(1, ClassTemplate::query()->where('name', '6e D')->count());
+        $this->assertFalse(ClassTemplate::query()->where('name', '1ère B D')->firstOrFail()->automatic, 'le réglage de l\'admin est gardé');
     }
 
     public function test_the_console_manages_levels_and_proposed_classes(): void
@@ -565,6 +630,33 @@ class CartableTest extends TestCase
         $this->assertSame(['Sixième A', 'Sixième B', 'Sixième C', 'Sixième D'], $sixth->classes()->orderBy('name')->pluck('name')->all());
         $this->delete("/gestion/niveaux/{$level->id}")->assertSessionHas('ok');
         $this->assertModelMissing($level);
+    }
+
+    public function test_the_console_disables_staff_and_separates_teachers(): void
+    {
+        $prof = $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        $url = "/gestion/ecoles/{$this->school->id}";
+        $this->get("$url/donnees/personnel?groupe=enseignants")->assertOk()->assertSee('Modifier M. Prof')->assertDontSee('Désactiver '.$this->school->head);
+        $this->get("$url/donnees/personnel?groupe=administration")->assertOk()->assertSee('Désactiver '.$this->school->head)->assertDontSee('Modifier M. Prof');
+        $code = Staff::query()->where('uid', 't1')->value('invite_code');
+        $courses = Course::query()->where('staff_uid', 't1')->count();
+        $this->sync($prof)->assertOk();
+
+        $this->put("$url/personnel/t1/acces", ['disabled' => 1])->assertSessionHas('ok');
+        $this->sync($prof)->assertForbidden()->assertJsonPath('account.spaces', []);
+        $this->postJson('/api/app/invite', ['invite' => $code])->assertStatus(422);
+        $this->postJson('/api/app/enter', ['code' => $code])->assertStatus(422);
+        $this->assertTrue(collect($this->sync($this->boss)->json('rows.staff'))->firstWhere('uid', 't1')['disabled']);
+        $this->get("$url/codes")->assertOk()->assertSee('Désactivé');
+        $this->get("$url/donnees/personnel")->assertOk()->assertSee('Réactiver');
+        $this->sync($this->boss, ['staff' => [['uid' => 't1', 'name' => 'M. Prof', 'role' => 'teacher', 'disabled' => false]]])->assertOk();
+        $this->assertTrue(Staff::query()->where('uid', 't1')->firstOrFail()->disabled, 'seule l\'administration réactive');
+
+        $this->put("$url/personnel/t1/acces", ['disabled' => 0])->assertSessionHas('ok');
+        $this->assertSame([$code, $courses], [Staff::query()->where('uid', 't1')->value('invite_code'), Course::query()->where('staff_uid', 't1')->count()]);
+        $this->sync($prof)->assertOk();
+        $this->postJson('/api/app/enter', ['code' => $code])->assertOk();
     }
 
     public function test_the_console_manages_students_and_staff(): void
@@ -1475,8 +1567,10 @@ class CartableTest extends TestCase
         $this->assertSame([['uid' => 'k5', 'name' => '5e', 'level' => null], ['uid' => 'k6', 'name' => '6e', 'level' => null]], $list->json('classes'));
         $cursor = $this->sync($prof)->json('cursor');
 
-        $this->signup('k6', 'Nze', 'Prisca')->assertCreated()->assertJsonMissingPath('student');
-        $this->signup('k6', 'Nze', 'Prisca')->assertCreated(); // réponse perdue : le téléphone renvoie
+        $code = $this->signup('k6', 'Nze', 'Prisca')->assertCreated()->assertJsonMissingPath('student')->json('code');
+        $this->assertSame($this->student('eabcdefgh1')->student_code, $code);
+        $this->signup('k6', 'Nze', 'Prisca')->assertCreated()->assertJsonPath('code', $code); // réponse perdue : le téléphone renvoie
+        $this->postJson('/api/app/enter', ['code' => $code])->assertOk()->assertJsonPath('account.spaces.0.role', 'student');
         $this->assertSame(1, Student::query()->where('last_name', 'Nze')->count());
 
         $row = $this->sync($prof, [], $cursor, null)->json('rows.students');
@@ -1492,7 +1586,7 @@ class CartableTest extends TestCase
         $this->setUpSchool();
         $this->sync($this->boss, ['students' => [['uid' => 'd', 'class_uid' => 'k6', 'last_name' => 'MBA', 'first_name' => 'Aïcha']]])->assertOk();
 
-        $this->signup('k6', 'Aicha', 'Mba')->assertCreated(); // nom et prénom inversés
+        $this->signup('k6', 'Aicha', 'Mba')->assertCreated()->assertJsonPath('code', null); // nom et prénom inversés ; l'école remet le code elle-même
         $this->assertNotNull($this->student('d')->photo_hash);
         $this->assertFalse($this->student('d')->self_signup);
         $this->assertFalse(Student::query()->where('uid', 'eabcdefgh1')->exists());
@@ -1539,5 +1633,38 @@ class CartableTest extends TestCase
         $this->assertNull($rejected($me, true));
         $this->assertTrue($this->student($me)->deleted);
         $this->assertSame(0, DB::table('photos_eleves')->where('student_id', $student->id)->count());
+    }
+
+    public function test_the_console_shows_statistics_and_exports_them(): void
+    {
+        $prof = $this->setUpSchool();
+        $this->sync($prof, $this->eval('v1', 'cma', ['a' => 12, 'b' => 8]))->assertJsonPath('rejected', []);
+        $day = $this->school->refresh()->yearStart();
+        foreach ([['a', 'absence', true], ['a', 'retard', false], ['b', 'absence', false]] as $i => [$student, $kind, $justified]) {
+            Absence::query()->create(['school_id' => $this->school->id, 'uid' => 'x'.$i, 'student_uid' => $student, 'class_uid' => 'k6', 'day' => $day, 'slot' => 'M', 'kind' => $kind, 'justified' => $justified]);
+        }
+        $this->get('/gestion/statistiques')->assertRedirect('/gestion/connexion');
+        $this->actingAs(User::factory()->create());
+        $statistics = app(StatisticsService::class);
+
+        $result = $statistics->classes($this->school, 1);
+        $row = collect($result['sheet']['rows'])->firstWhere(0, '6e');
+        $this->assertSame([3, 2, 1, 1, 10.0, 50.0], [$row[1], $row[4], $row[5], $row[6], $row[7], $row[8]]);
+        $this->assertSame(10.0, $statistics->classes($this->school, null)['summary']['average']);
+        $this->get('/gestion/statistiques')->assertOk()->assertSee($this->school->name);
+        $this->get("/gestion/statistiques?ecole={$this->school->id}")->assertOk()->assertSee('Relevés de notes');
+        $this->get("/gestion/statistiques?ecole={$this->school->id}&classe=k6&periode=1")->assertOk()->assertSee('Abessole')->assertDontSee('Zue');
+
+        foreach (['statistiques', 'absences', 'notes', 'bulletins', 'eleves'] as $type) {
+            foreach (['', '&classe=k6', '&classe=k6&periode=1', '&periode=2', '&classe=k5'] as $choice) {
+                $this->assertStringStartsWith('PK', $this->get("/gestion/statistiques/$type/excel?ecole={$this->school->id}$choice")->assertOk()->getContent());
+                $this->get("/gestion/statistiques/$type/pdf?ecole={$this->school->id}$choice")->assertOk();
+            }
+        }
+        $this->get("/gestion/statistiques/bulletins/pdf?ecole={$this->school->id}&classe=k6&periode=1")->assertSee('Abessole')->assertSee('12,00')->assertSee('Aperçu, non publié')->assertDontSee('Coumba');
+        $this->get('/gestion/statistiques/statistiques/excel')->assertOk();
+        $this->get('/gestion/statistiques/absences/excel')->assertNotFound();
+        $directory = School::query()->create(['name' => 'École du répertoire', 'year' => $this->school->year, 'trial_started_at' => now()]);
+        $this->get("/gestion/statistiques?ecole={$directory->id}")->assertNotFound();
     }
 }

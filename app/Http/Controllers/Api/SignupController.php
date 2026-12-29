@@ -28,8 +28,8 @@ class SignupController extends Controller
             'first_name' => ['required', 'string', 'max:60', 'regex:/\pL/u'],
             'photo' => ['required', 'file', 'image', 'max:8192'],
         ]);
-        $this->signups->register($school, $data, $request->file('photo')->getPathname());
+        $code = $this->signups->register($school, $data, $request->file('photo')->getPathname());
 
-        return response()->json(['message' => 'Inscription reçue.'], 201);
+        return response()->json(['message' => 'Inscription reçue.', 'code' => $code], 201);
     }
 }

@@ -216,7 +216,7 @@ class ReportService
     }
 
     /** @return array<string, int> */
-    private static function ranks(array $scores): array
+    public static function ranks(array $scores): array
     {
         $scores = array_filter($scores, fn ($a) => $a !== null);
         arsort($scores);
@@ -236,7 +236,7 @@ class ReportService
         return $ranks;
     }
 
-    private static function mean(array $values): ?float
+    public static function mean(array $values): ?float
     {
         return $values ? round(array_sum($values) / count($values), 2) : null;
     }

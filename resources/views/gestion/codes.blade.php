@@ -29,20 +29,23 @@
 
 @include('gestion._envoi')
 
-<div class="card" id="personnel"><h2>Personnel</h2>
-  @if ($staff->isEmpty())<div class="empty">Personne pour le moment.</div>@else
+@foreach (['Administration' => $staff->reject->isTeacher(), 'Enseignants' => $staff->filter->isTeacher()] as $group => $list)
+<div class="card" @if ($loop->first) id="personnel" @endif><h2>{{ $group }} <span class="mut sm">{{ $list->count() }}</span></h2>
+  @if ($list->isEmpty())<div class="empty">Personne pour le moment.</div>@else
   <div class="scroll"><table><thead><tr><th>Nom</th><th>Matières et classes</th><th>Code</th><th class="noprint">Envoi</th><th class="noprint"></th></tr></thead><tbody>
-  @foreach ($staff as $t)
+  @foreach ($list as $t)
     @php($taught = $courses->where('staff_uid', $t->uid)->groupBy('subject_uid'))
     <tr><td><b>{{ $t->name }}</b><div class="mut sm">{{ $t->roleName() }}{{ $t->phone ? ' · '.$t->phone : '' }}{{ $t->email ? ' · '.$t->email : '' }}</div></td>
       <td>@forelse ($taught as $subject => $list)<div>{{ $subjectName[$subject] ?? 'Matière' }} : {{ $list->map(fn ($c) => $className[$c->class_uid] ?? null)->filter()->join(', ') }}</div>@empty<span class="mut">{{ $t->role === 'teacher' ? 'Aucune classe' : 'Tout l\'établissement' }}</span>@endforelse</td>
       <td><span class="code">{{ $t->invite_code ?? 'À générer' }}</span>@if ($t->account_id)<div class="mut sm noprint">Déjà connecté</div>@endif</td>
-      <td class="noprint">@include('gestion._etat_envoi', ['state' => $people[\App\Services\CodeDeliveryService::staffKey($t)]['state']])</td>
+      <td class="noprint">@if ($t->disabled)<span class="pill p-expire">Désactivé</span>@else @include('gestion._etat_envoi', ['state' => $people[\App\Services\CodeDeliveryService::staffKey($t)]['state']]) @endif</td>
       <td class="num noprint"><div class="row" style="justify-content:flex-end">@if ($t->role === 'teacher' && $t->uid !== 'owner')<a class="btn out" href="{{ route('gestion.ecole.codes', [$school, 'enseignant' => $t->uid]) }}#enseignant">Modifier</a>@endif
+        @include('gestion._acces', ['person' => $t])
         <form method="post" action="{{ route('gestion.ecole.codes.renouveler', [$school, $t->uid]) }}" onsubmit="return confirm(@js($t->account_id ? 'Son téléphone ne verra plus l\'école tant que le nouveau code n\'est pas entré. Continuer ?' : 'L\'ancien code ne marchera plus. Continuer ?'))">@csrf<button class="btn out">Nouveau code</button></form></div></td></tr>
   @endforeach
   </tbody></table></div>@endif
 </div>
+@endforeach
 
 <div class="card" id="familles"><h2>Élèves et parents</h2>
   <form class="row noprint" method="get" action="{{ route('gestion.ecole.codes', $school) }}#familles" style="margin-bottom:14px">

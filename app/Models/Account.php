@@ -31,10 +31,10 @@ class Account extends Model
         return $this->hasMany(AccountToken::class);
     }
 
-    /** Ses postes dans les écoles. */
+    /** Ses postes dans les écoles, sauf ceux que l'administration a désactivés. */
     public function staff(): HasMany
     {
-        return $this->hasMany(Staff::class)->where('deleted', false)->when($this->scope !== null, fn ($q) => $q->whereIn('school_id', $this->opened('s')));
+        return $this->hasMany(Staff::class)->where('deleted', false)->where('disabled', false)->when($this->scope !== null, fn ($q) => $q->whereIn('school_id', $this->opened('s')));
     }
 
     /** Ses enfants (parent) ou lui-même (élève). */

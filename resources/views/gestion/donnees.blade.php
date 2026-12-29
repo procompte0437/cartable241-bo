@@ -3,9 +3,9 @@
 @section('content')
 @php
   $add = route('gestion.ecole.donnees.ajouter', [$school, $table]);
-  $button = ['classes' => 'Nouvelle classe', 'eleves' => 'Nouvel élève', 'personnel' => 'Nouvelle personne', 'matieres' => 'Nouvelle matière', 'cours' => 'Matière dans une classe'][$table];
+  $button = ['classes' => 'Nouvelle classe', 'eleves' => 'Nouvel élève', 'personnel' => ['enseignants' => 'Nouvel enseignant', 'administration' => 'Nouveau membre de l\'administration'][$group] ?? 'Nouvelle personne', 'matieres' => 'Nouvelle matière', 'cours' => 'Matière dans une classe'][$table];
   $blank = ['classes' => ['name' => ''], 'matieres' => ['name' => ''], 'cours' => ['class_uid' => $chosen?->uid, 'subject_uid' => '', 'staff_uid' => '', 'coef' => '1'],
-    'personnel' => ['name' => '', 'role' => 'teacher', 'phone' => '', 'email' => ''],
+    'personnel' => ['name' => '', 'role' => $group === 'administration' ? 'censeur' : 'teacher', 'phone' => '', 'email' => ''],
     'eleves' => array_fill_keys(['last_name', 'first_name', 'sex', 'birth_date', 'birth_place', 'matricule', 'parent_name', 'parent_phone', 'parent_email'], '') + ['class_uid' => $chosen?->uid, 'famille' => false]][$table];
   $blocked = match (true) { $table === 'eleves' && $classes->isEmpty() => 'classes', $table === 'cours' && $classes->isEmpty() => 'classes', $table === 'cours' && $subjects->isEmpty() => 'matieres', default => null };
   $decimal = fn ($n) => str_replace('.', ',', (string) (float) $n);
@@ -20,6 +20,7 @@
 <form class="filters" method="get" data-live>
   @if ($table !== 'cours')<div class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" name="q" value="{{ $q }}" aria-label="Rechercher" placeholder="{{ $table === 'eleves' ? 'Élève, matricule ou parent…' : 'Rechercher…' }}" autocomplete="off"></div>@endif
   @if (in_array($table, ['eleves', 'cours']))<select name="classe" aria-label="Classe"><option value="">Toutes les classes</option>@foreach ($classes as $c)<option value="{{ $c->uid }}" @selected($c->is($chosen))>{{ $c->name }}</option>@endforeach</select>@endif
+  @if ($table === 'personnel')<select name="groupe" aria-label="Personnel"><option value="">Tout le personnel</option>@foreach (\App\Http\Controllers\Gestion\SchoolDataController::GROUPS as $key => $name)<option value="{{ $key }}" @selected($group === $key)>{{ $name }} ({{ $groupSizes[$key] ?? 0 }})</option>@endforeach</select>@endif
   <noscript><button class="btn">Rechercher</button></noscript>
 </form>
 <div id="resultats">
@@ -35,7 +36,8 @@
       $groups = $table === 'eleves' && $x->parent_key ? 'family' : ($table === 'personnel' && $x->uid !== 'owner' ? 'role' : '');
       $taught = $table === 'personnel' ? $courses->where('staff_uid', $x->uid)->pluck('class_uid')->unique()->map(fn ($c) => $classNames[$c] ?? null)->filter() : null;
     @endphp
-    <tr @class(['link' => $table === 'classes'])>
+    @if ($table === 'personnel' && ($loop->first || $rows[$loop->index - 1]->isTeacher() !== $x->isTeacher()))<tr class="group"><th colspan="4" scope="rowgroup">{{ $x->isTeacher() ? 'Enseignants' : 'Administration' }}</th></tr>@endif
+    <tr @class(['link' => $table === 'classes', 'off' => $table === 'personnel' && $x->disabled])>
     @switch($table)
       @case('classes')
         <td><a href="{{ route('gestion.ecole.donnees', [$school, 'eleves', 'classe' => $x->uid]) }}" style="text-decoration:none"><b>{{ $x->name }}</b></a></td><td>{{ $students[$x->uid] ?? 0 }} <span class="mut sm">élève(s)</span></td><td class="hide-sm">{{ $courses->where('class_uid', $x->uid)->count() }}</td>
@@ -44,7 +46,7 @@
         <td><b>{{ $label }}</b>@if ($x->matricule)<div class="mut sm">{{ $x->matricule }}</div>@endif</td><td>{{ $classNames[$x->class_uid] ?? 'Sans classe' }}</td><td class="hide-sm">{{ $x->parent_name ?? '—' }}<div class="mut sm">{{ $x->parent_phone }}</div></td>
         @break
       @case('personnel')
-        <td><b>{{ $x->name }}</b><div class="mut sm">{{ collect([$x->phone, $x->email])->filter()->join(' · ') }}</div></td><td>{{ $x->roleName() }}</td><td class="hide-md mut sm">{{ $taught->join(', ') ?: '—' }}</td>
+        <td><b>{{ $x->name }}</b><div class="mut sm">{{ collect([$x->phone, $x->email])->filter()->join(' · ') }}</div></td><td>{{ $x->roleName() }}@if ($x->disabled) <span class="pill p-expire">Désactivé</span>@endif</td><td class="hide-md mut sm">{{ $taught->join(', ') ?: '—' }}</td>
         @break
       @case('matieres')
         <td><b>{{ $x->name }}</b></td><td>{{ $courses->where('subject_uid', $x->uid)->count() }} <span class="mut sm">classe(s)</span></td>
@@ -55,6 +57,7 @@
       <td class="acts"><div>
         @if ($table === 'classes')<a class="btn out" href="{{ route('gestion.ecole.donnees', [$school, 'cours', 'classe' => $x->uid]) }}" aria-label="Matières de {{ $x->name }}">Matières</a>@endif
         @if ($table === 'personnel' && $x->role === 'teacher')<a class="btn out" href="{{ route('gestion.ecole.codes', [$school, 'enseignant' => $x->uid]) }}#enseignant" aria-label="Matières et classes de {{ $x->name }}">Ses classes</a>@endif
+        @includeWhen($table === 'personnel', 'gestion._acces', ['person' => $x])
         @include('gestion._actions', ['dialog' => 'ligne', 'label' => $label, 'update' => $url('modifier'), 'title' => 'Modifier '.$label,
           'show' => $groups,
           'fill' => ['_method' => 'put', 'ligne' => $x->uid, 'groupes' => $groups] + ($table === 'cours' ? ['staff_uid' => $x->staff_uid, 'coef' => $decimal($x->coef)] : ($table === 'eleves' ? ['famille' => true] : []) + $x->only(array_diff(array_keys($blank), ['famille']))),
@@ -82,7 +85,7 @@
     @case('cours')
       <fieldset data-only="new"><label class="f" for="l-class">Classe</label><select id="l-class" name="class_uid" required><option value="">Choisir…</option>@foreach ($classes as $c)<option value="{{ $c->uid }}">{{ $c->name }}</option>@endforeach</select>
       <label class="f" for="l-subject">Matière</label><select id="l-subject" name="subject_uid" required><option value="">Choisir…</option>@foreach ($subjects as $m)<option value="{{ $m->uid }}">{{ $m->name }}</option>@endforeach</select></fieldset>
-      <label class="f" for="l-staff">Enseignant</label><select id="l-staff" name="staff_uid"><option value="">Pas encore</option>@foreach ($staff as $t)<option value="{{ $t->uid }}">{{ $t->name }}</option>@endforeach</select>
+      <label class="f" for="l-staff">Enseignant</label><select id="l-staff" name="staff_uid"><option value="">Pas encore</option>@foreach ($staff as $t)<option value="{{ $t->uid }}">{{ $t->name }}{{ $t->disabled ? ' (désactivé)' : '' }}</option>@endforeach</select>
       <label class="f" for="l-coef">Coefficient</label><input id="l-coef" name="coef" inputmode="decimal" required>
       @break
     @case('personnel')

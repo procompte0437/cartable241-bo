@@ -274,13 +274,13 @@ class AlertService
      */
     private function staff(School $school, ?array $roles = null): Collection
     {
-        return $school->staff()->whereNotNull('account_id')->when($roles, fn ($q) => $q->whereIn('role', $roles))->pluck('account_id');
+        return $school->staff()->where('disabled', false)->whereNotNull('account_id')->when($roles, fn ($q) => $q->whereIn('role', $roles))->pluck('account_id');
     }
 
     /** @return Collection<int, int> */
     private function teachersOf(School $school, ?string $class): Collection
     {
-        return $school->staff()->whereNotNull('account_id')
+        return $school->staff()->where('disabled', false)->whereNotNull('account_id')
             ->whereIn('uid', Course::query()->select('staff_uid')->where('school_id', $school->id)->where('class_uid', $class)->where('deleted', false)->whereNotNull('staff_uid'))->pluck('account_id');
     }
 

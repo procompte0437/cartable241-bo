@@ -32,7 +32,13 @@ class ClassTemplateService
     /** Une école qui vient d'ouvrir reçoit ses classes, si l'on sait que c'est un collège ou un lycée. */
     public function open(School $school): int
     {
-        if ($school->kind() === 'autre' || $school->classes()->exists()) {
+        return $school->classes()->exists() ? 0 : $this->addDefaults($school);
+    }
+
+    /** Les classes créées d'office qui manquent encore à un collège ou à un lycée. */
+    public function addDefaults(School $school): int
+    {
+        if ($school->kind() === 'autre') {
             return 0;
         }
 

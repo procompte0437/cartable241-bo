@@ -70,6 +70,8 @@ tr:last-child td{border-bottom:0}
 tbody tr.link{cursor:pointer;transition:background .12s}
 tbody tr.link:hover{background:#F5F9FE}
 tbody tr.link{position:relative}
+tbody tr.group th{padding-top:18px;color:var(--ink,inherit);font-size:13px}
+tbody tr.off td:not(.acts){opacity:.6}
 tbody tr.link td:not(.acts) a::after{content:"";position:absolute;inset:0}
 tbody tr.link a:focus-visible{outline:0}
 tbody tr.link:focus-within:has(a:focus-visible){outline:2px solid #2B7DE1;outline-offset:-2px}
@@ -196,6 +198,8 @@ dialog .row.end{margin-top:18px;justify-content:flex-end}
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Comptes</a>
     <a class="nav" href="{{ route('gestion.ecoles', ['statut' => 'expire']) }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Abonnements expirés</a>
+    <a class="nav {{ request()->routeIs('gestion.statistiques') ? 'on' : '' }}" href="{{ route('gestion.statistiques') }}">
+      <svg class="i" viewBox="0 0 24 24"><path d="M4 20h16M7 20v-7M12 20V5M17 20v-10"/></svg>Statistiques et rapports</a>
     <div class="sect">Configuration</div>
     <a class="nav {{ request()->routeIs('gestion.referentiels*') ? 'on' : '' }}" href="{{ route('gestion.referentiels') }}">
       <svg class="i" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Référentiels</a>

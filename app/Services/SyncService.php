@@ -70,7 +70,7 @@ class SyncService
     private const COLUMNS = [
         'classes' => ['name', 'level', 'position', 'grades_code'],
         'subjects' => ['name', 'position'],
-        'staff' => ['name', 'phone', 'email', 'role', 'subject_uids', 'invite_code', 'account_id'],
+        'staff' => ['name', 'phone', 'email', 'role', 'subject_uids', 'invite_code', 'account_id', 'disabled'],
         'courses' => ['class_uid', 'subject_uid', 'staff_uid', 'coef'],
         'lessons' => ['course_uid', 'weekday', 'starts_at', 'ends_at', 'room'],
         'programs' => ['course_uid', 'year', 'chapters'],

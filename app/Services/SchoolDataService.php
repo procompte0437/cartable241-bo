@@ -171,6 +171,19 @@ class SchoolDataService
         });
     }
 
+    /** Désactivée, la personne n'entre plus dans l'école ; son code, ses classes et ses notes l'attendent. */
+    public function disableStaff(School $school, string $uid, bool $disabled): Staff
+    {
+        return DB::transaction(function () use ($school, $uid, $disabled) {
+            $school = School::query()->lockForUpdate()->findOrFail($school->id);
+            $staff = $this->find($school, Staff::class, $uid);
+            $staff->forceFill(['disabled' => $disabled, 'rev' => ++$school->rev])->save();
+            $school->save();
+
+            return $staff;
+        });
+    }
+
     /** Ses matières restent dans les classes, avec leurs notes, sans enseignant. */
     public function destroyStaff(School $school, string $uid): void
     {

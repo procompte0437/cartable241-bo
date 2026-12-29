@@ -68,7 +68,7 @@ class CodeDeliveryService
     {
         $saved = CodeDelivery::query()->where('school_id', $school->id)->get()->keyBy(fn (CodeDelivery $d) => $d->recipient.'|'.$d->channel);
         $people = [];
-        foreach ($school->staff()->orderBy('name')->get() as $t) {
+        foreach ($school->staff()->where('disabled', false)->orderBy('name')->get() as $t) {
             $people[] = ['key' => self::staffKey($t), 'name' => $t->name, 'detail' => $t->roleName(), 'phone' => $t->phone, 'email' => $t->email, 'codes' => ['' => $t->invite_code]];
         }
         $families = $school->students()->orderBy('last_name')->orderBy('first_name')->get()->groupBy(fn (Student $s) => self::familyKey($s));

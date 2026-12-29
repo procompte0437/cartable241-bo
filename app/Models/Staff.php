@@ -10,7 +10,7 @@ class Staff extends SchoolRecord
 
     protected function fieldCasts(): array
     {
-        return ['subject_uids' => 'array'];
+        return ['subject_uids' => 'array', 'disabled' => 'boolean'];
     }
 
     public function account(): BelongsTo
@@ -21,6 +21,11 @@ class Staff extends SchoolRecord
     public function isDirection(): bool
     {
         return $this->role === 'direction';
+    }
+
+    public function isTeacher(): bool
+    {
+        return ! $this->isDirection() && ! $this->isCenseur();
     }
 
     /** Il voit toutes les classes et distribue leurs codes, sans rien configurer. */

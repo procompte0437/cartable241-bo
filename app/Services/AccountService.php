@@ -200,7 +200,7 @@ class AccountService
     /** Compte de famille ouvert par un code : il se recrée en entrant le code de nouveau. */
     private function disposable(Account $account): bool
     {
-        return $account->phone === null && ! $account->blocked && ! $account->staff()->exists();
+        return $account->phone === null && ! $account->blocked && ! Staff::query()->where('account_id', $account->id)->where('deleted', false)->exists();
     }
 
     /** Vérifie le code d'un compte déjà connecté, avec la même limite d'essais que la connexion. */
@@ -333,6 +333,10 @@ class AccountService
         }
         if (! $found || ! $found[1] || $found[1]->school->blocked) {
             throw new RuntimeException('Code inconnu. Vérifiez-le auprès de l\'école.');
+        }
+
+        if ($found[0] === 'staff' && $found[1]->disabled) {
+            throw new RuntimeException('Cet accès est désactivé. Voyez avec votre établissement.');
         }
 
         return ['type' => $found[0], 'record' => $found[1]];

@@ -17,7 +17,7 @@
       <table><tbody>
       @foreach ($staff as $s)
         <tr @class(['link' => $s->account])><td><b>{{ $s->name }}</b><div class="mut sm">{{ $s->roleName() }}</div></td>
-        <td class="num">@if ($s->account)<a href="{{ route('gestion.compte', $s->account) }}">{{ $s->account->phone ?? 'connecté' }}</a>@else<span class="mut">pas encore connecté</span>@endif</td></tr>
+        <td class="num">@if ($s->disabled)<span class="pill p-expire">Désactivé</span>@elseif ($s->account)<a href="{{ route('gestion.compte', $s->account) }}">{{ $s->account->phone ?? 'connecté' }}</a>@else<span class="mut">pas encore connecté</span>@endif</td></tr>
       @endforeach
       </tbody></table>
     </div>

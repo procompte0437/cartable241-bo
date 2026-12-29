@@ -7,6 +7,7 @@ use App\Http\Controllers\Gestion\ConsoleController;
 use App\Http\Controllers\Gestion\HeadController;
 use App\Http\Controllers\Gestion\ReferentielController;
 use App\Http\Controllers\Gestion\SchoolDataController;
+use App\Http\Controllers\Gestion\StatisticsController;
 use App\Http\Controllers\Gestion\StudentImportController;
 use Illuminate\Support\Facades\Route;
 
@@ -42,6 +43,7 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
             Route::delete('/{uid}', [SchoolDataController::class, 'destroy'])->name('ecole.donnees.supprimer');
         });
 
+        Route::put('/ecoles/{school}/personnel/{uid}/acces', [SchoolDataController::class, 'access'])->name('ecole.personnel.acces');
         Route::post('/ecoles/{school}/classes-proposees', [ClassTemplateController::class, 'apply'])->name('ecole.classes-proposees');
         Route::get('/ecoles/{school}/eleves', [StudentImportController::class, 'form'])->name('ecole.eleves');
         Route::post('/ecoles/{school}/eleves', [StudentImportController::class, 'store'])->name('ecole.eleves.store');
@@ -79,6 +81,9 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/provinces/{province}/villes', [ReferentielController::class, 'storeCity'])->name('villes.store');
         Route::put('/villes/{city}', [ReferentielController::class, 'updateCity'])->name('villes.update');
         Route::delete('/villes/{city}', [ReferentielController::class, 'destroyCity'])->name('villes.destroy');
+
+        Route::get('/statistiques', [StatisticsController::class, 'index'])->name('statistiques');
+        Route::get('/statistiques/{type}/{format}', [StatisticsController::class, 'export'])->whereIn('type', array_keys(StatisticsController::EXPORTS))->whereIn('format', ['excel', 'pdf'])->name('statistiques.export');
 
         Route::get('/reglages', [ConsoleController::class, 'settings'])->name('reglages');
         Route::post('/reglages', [ConsoleController::class, 'saveSettings'])->name('reglages.store');
