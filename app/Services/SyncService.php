@@ -20,6 +20,7 @@ use App\Models\SchoolRecord;
 use App\Models\Staff;
 use App\Models\Student;
 use App\Models\Subject;
+use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -102,38 +103,13 @@ class SyncService
     public function sync(School $school, Staff $me, array $changes, int $since, ?string $scopeTag): array
     {
         $this->me = $me;
-        $touched = [];
-        $rejected = [];
+        $touched = $rejected = [];
 
         DB::transaction(function () use ($school, $changes, &$touched, &$rejected) {
             $this->school = School::query()->lockForUpdate()->findOrFail($school->id);
             $this->loadScope();
 
-            foreach (self::TABLES as $table => $model) {
-                $rows = array_slice(array_filter((array) ($changes[$table] ?? []), 'is_array'), 0, self::MAX_ROWS);
-                if ($rows === []) {
-                    continue;
-                }
-                $uids = array_values(array_filter(array_map(fn ($r) => self::uid($r['uid'] ?? null, 100), $rows)));
-                $existing = $model::query()->where('school_id', $this->school->id)->whereIn('uid', $uids)->get()->keyBy('uid');
-                $refs = $this->references($table, $rows);
-
-                foreach ($rows as $row) {
-                    $uid = self::uid($row['uid'] ?? null, 100);
-                    if ($uid === null) {
-                        continue;
-                    }
-                    $record = $existing->get($uid);
-                    if (! $this->apply($table, $model, $uid, $row, $record, $refs)) {
-                        $rejected[] = ['table' => $table, 'uid' => $uid];
-                    } else {
-                        // Renvoyée même si elle était ancienne : le téléphone reprend la version du serveur.
-                        $touched[$table][] = $uid;
-                    }
-                }
-            }
-
-            $this->announce();
+            [$touched, $rejected] = $this->write($changes);
             $this->school->last_sync_at = now();
             $this->school->save();
             $this->loadScope(); // la direction a pu changer ses propres classes
@@ -149,6 +125,62 @@ class SyncService
         }
 
         return ['cursor' => $this->school->rev, 'scope' => $tag, 'reset' => $reset, 'rejected' => $rejected, 'rows' => $rows];
+    }
+
+    /**
+     * Lignes écrites depuis le back-office, avec les droits et les règles de la direction ; les téléphones
+     * les reçoivent à leur prochaine synchronisation.
+     *
+     * @param  array<string, list<array<string, mixed>>>  $changes
+     */
+    public function administer(School $school, array $changes): void
+    {
+        $this->me = new Staff(['uid' => 'admin', 'name' => 'Administration', 'role' => 'direction']);
+        DB::transaction(function () use ($school, $changes) {
+            $this->school = School::query()->lockForUpdate()->findOrFail($school->id);
+            $this->loadScope();
+            [, $rejected] = $this->write($changes);
+            if ($rejected !== []) {
+                throw new DomainException('Ces informations ne peuvent pas être enregistrées. Vérifiez-les.');
+            }
+            $this->school->save();
+        });
+    }
+
+    /**
+     * L'école est déjà verrouillée.
+     *
+     * @return array{array<string, list<string>>, list<array{table: string, uid: string}>} lignes traitées, puis lignes refusées
+     */
+    private function write(array $changes): array
+    {
+        $touched = $rejected = [];
+        foreach (self::TABLES as $table => $model) {
+            $rows = array_slice(array_filter((array) ($changes[$table] ?? []), 'is_array'), 0, self::MAX_ROWS);
+            if ($rows === []) {
+                continue;
+            }
+            $uids = array_values(array_filter(array_map(fn ($r) => self::uid($r['uid'] ?? null, 100), $rows)));
+            $existing = $model::query()->where('school_id', $this->school->id)->whereIn('uid', $uids)->get()->keyBy('uid');
+            $refs = $this->references($table, $rows);
+
+            foreach ($rows as $row) {
+                $uid = self::uid($row['uid'] ?? null, 100);
+                if ($uid === null) {
+                    continue;
+                }
+                $record = $existing->get($uid);
+                if (! $this->apply($table, $model, $uid, $row, $record, $refs)) {
+                    $rejected[] = ['table' => $table, 'uid' => $uid];
+                } else {
+                    // Renvoyée même si elle était ancienne : le téléphone reprend la version du serveur.
+                    $touched[$table][] = $uid;
+                }
+            }
+        }
+        $this->announce();
+
+        return [$touched, $rejected];
     }
 
     // ---------------------------------------------------------------- lecture

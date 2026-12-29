@@ -2,7 +2,8 @@
 @section('title', $school->name)
 @section('content')
 <a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
-<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div><div class="row">@if (! $school->inDirectory())<a class="btn gold" href="{{ route('gestion.ecole.codes', $school) }}">Codes d'accès</a><a class="btn out" href="{{ route('gestion.ecole.eleves', $school) }}">Importer des élèves</a>@endif @include('gestion._statut')</div></div>
+<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->kind() === 'autre' ? '' : \App\Models\School::TYPES[$school->kind()].' · ' }}{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div><div class="row">@if (! $school->inDirectory())<a class="btn out" href="{{ route('gestion.ecole.eleves', $school) }}">Importer des élèves</a>@endif @include('gestion._statut')</div></div>
+@include('gestion._ecole_onglets')
 @include('gestion._proviseur')
 <div class="grid g4" style="margin-bottom:18px">
   <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->inDirectory() ? '—' : $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->inDirectory() ? 'l\'essai démarre à la connexion du proviseur' : ($school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)') }}</i></div>

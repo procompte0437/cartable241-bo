@@ -33,12 +33,12 @@ class HeadController extends Controller
             'phone' => ['nullable', 'required_with:head', 'string', 'max:30'],
         ] + SchoolAdminService::RULES, self::MESSAGES + SchoolAdminService::MESSAGES);
         if (empty($data['head'])) {
-            $school = $schools->save(new School, ['name' => $data['name'], 'city_id' => $data['city_id']]);
+            $school = $schools->save(new School, ['name' => $data['name'], 'city_id' => $data['city_id'], 'type' => $data['type'] ?? null]);
 
             return redirect()->route('gestion.ecole', $school)->with('ok', $school->name.' est ajoutée. Elle n\'est pas encore ouverte.');
         }
 
-        return $this->open(['name' => $data['name'], 'city_id' => $data['city_id']], $data);
+        return $this->open(['name' => $data['name'], 'city_id' => $data['city_id'], 'type' => $data['type'] ?? null], $data);
     }
 
     /** École du répertoire, ou correction tant que le proviseur n'est pas connecté. */
@@ -48,7 +48,7 @@ class HeadController extends Controller
     }
 
     /**
-     * @param  array{id?: int, name?: string, city_id?: int}  $place
+     * @param  array{id?: int, name?: string, city_id?: int, type?: ?string}  $place
      * @param  array{head: string, phone: string}  $head
      */
     private function open(array $place, array $head): RedirectResponse

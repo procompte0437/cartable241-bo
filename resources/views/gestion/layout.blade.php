@@ -70,7 +70,7 @@ tr:last-child td{border-bottom:0}
 tbody tr.link{cursor:pointer;transition:background .12s}
 tbody tr.link:hover{background:#F5F9FE}
 tbody tr.link{position:relative}
-tbody tr.link a::after{content:"";position:absolute;inset:0}
+tbody tr.link td:not(.acts) a::after{content:"";position:absolute;inset:0}
 tbody tr.link a:focus-visible{outline:0}
 tbody tr.link:focus-within:has(a:focus-visible){outline:2px solid #2B7DE1;outline-offset:-2px}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -133,7 +133,8 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 .back:hover{color:var(--ink)}
 .avatar{width:58px;height:58px;border-radius:18px;background:linear-gradient(135deg,#F6D46A,#C9971A);display:grid;place-items:center;font-weight:800;font-size:22px;flex:none;box-shadow:0 10px 24px -12px rgba(201,151,26,.8)}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:22px}
-.tabs a{padding:10px 18px;text-decoration:none;font-weight:700;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs{overflow-x:auto;overflow-y:hidden}
+.tabs a{white-space:nowrap;padding:10px 18px;text-decoration:none;font-weight:700;color:var(--mut);border-bottom:3px solid transparent;margin-bottom:-1px}
 .tabs a:hover{color:var(--ink)}
 .tabs a.on{color:var(--ink);border-color:var(--gold)}
 td.acts{position:relative;z-index:1;width:1%}
@@ -145,6 +146,11 @@ dialog::backdrop{background:rgba(14,35,64,.45)}
 dialog h2{margin:0 0 4px}
 dialog label.f{margin-top:14px}
 dialog input,dialog select{width:100%}
+dialog fieldset{border:0;padding:0;margin:0;min-width:0}
+dialog:has(.two){width:min(640px,calc(100vw - 32px))}
+dialog .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
+dialog .check{display:flex;gap:10px;align-items:center;margin-top:16px;font-size:14px}
+dialog .check input{width:18px;height:18px;flex:none;padding:0}
 dialog .row.end{margin-top:18px;justify-content:flex-end}
 .topbar{display:none}
 @media(max-width:1180px){.hide-md{display:none}}
@@ -184,7 +190,7 @@ dialog .row.end{margin-top:18px;justify-content:flex-end}
     <div class="sect">Pilotage</div>
     <a class="nav {{ request()->routeIs('gestion.home') ? 'on' : '' }}" href="{{ route('gestion.home') }}">
       <svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Tableau de bord</a>
-    <a class="nav {{ request()->routeIs('gestion.ecoles', 'gestion.ecole') ? 'on' : '' }}" href="{{ route('gestion.ecoles') }}">
+    <a class="nav {{ request()->routeIs('gestion.ecoles', 'gestion.ecole', 'gestion.ecole.*') ? 'on' : '' }}" href="{{ route('gestion.ecoles') }}">
       <svg class="i" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Écoles</a>
     <a class="nav {{ request()->routeIs('gestion.comptes', 'gestion.compte') ? 'on' : '' }}" href="{{ route('gestion.comptes') }}">
       <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Comptes</a>
@@ -214,13 +220,16 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return e.target.closest('dialog').close()
   const b = e.target.closest('[data-open]')
   if (!b) return
+  e.preventDefault()
   const box = document.getElementById(b.dataset.open)
   if (b.dataset.action) box.querySelector('form').action = b.dataset.action
   if (b.dataset.title) box.querySelector('h2').textContent = b.dataset.title
   for (const [k, v] of Object.entries(JSON.parse(b.dataset.fill || '{}'))) {
     const field = box.querySelector(`[name="${k}"],[data-${k}]`)
-    if (field) { field.value = v ?? ''; field.dispatchEvent(new Event('change')) }
+    if (field?.type === 'checkbox') field.checked = Boolean(v)
+    else if (field) { field.value = v ?? ''; field.dispatchEvent(new Event('change')) }
   }
+  box.querySelectorAll('[data-only]').forEach((x) => { x.hidden = x.disabled = !b.dataset.show?.split(' ').includes(x.dataset.only) })
   box.showModal()
 })
 document.addEventListener('submit', (e) => { if (e.target.dataset.ask && !confirm(e.target.dataset.ask)) e.preventDefault() })

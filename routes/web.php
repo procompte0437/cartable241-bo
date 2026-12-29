@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\Controllers\Gestion\AccessCodeController;
+use App\Http\Controllers\Gestion\ClassTemplateController;
 use App\Http\Controllers\Gestion\CodeDeliveryController;
 use App\Http\Controllers\Gestion\ConsoleController;
 use App\Http\Controllers\Gestion\HeadController;
 use App\Http\Controllers\Gestion\ReferentielController;
+use App\Http\Controllers\Gestion\SchoolDataController;
 use App\Http\Controllers\Gestion\StudentImportController;
 use Illuminate\Support\Facades\Route;
 
@@ -33,6 +35,14 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/ecoles/{school}/ville', [ConsoleController::class, 'place'])->name('ecole.ville');
         Route::post('/ecoles/{school}/note', [ConsoleController::class, 'note'])->name('ecole.note');
 
+        Route::prefix('/ecoles/{school}/donnees/{table}')->whereIn('table', array_keys(SchoolDataController::TABLES))->group(function () {
+            Route::get('/', [SchoolDataController::class, 'index'])->name('ecole.donnees');
+            Route::post('/', [SchoolDataController::class, 'store'])->name('ecole.donnees.ajouter');
+            Route::put('/{uid}', [SchoolDataController::class, 'update'])->name('ecole.donnees.modifier');
+            Route::delete('/{uid}', [SchoolDataController::class, 'destroy'])->name('ecole.donnees.supprimer');
+        });
+
+        Route::post('/ecoles/{school}/classes-proposees', [ClassTemplateController::class, 'apply'])->name('ecole.classes-proposees');
         Route::get('/ecoles/{school}/eleves', [StudentImportController::class, 'form'])->name('ecole.eleves');
         Route::post('/ecoles/{school}/eleves', [StudentImportController::class, 'store'])->name('ecole.eleves.store');
 
@@ -54,6 +64,13 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/comptes/{account}/suspendre', [ConsoleController::class, 'blockAccount'])->name('compte.suspendre');
 
         Route::get('/referentiels', [ReferentielController::class, 'index'])->name('referentiels');
+        Route::get('/referentiels/classes', [ClassTemplateController::class, 'index'])->name('referentiels.classes');
+        Route::post('/niveaux', [ClassTemplateController::class, 'storeLevel'])->name('niveaux.store');
+        Route::put('/niveaux/{level}', [ClassTemplateController::class, 'updateLevel'])->name('niveaux.update');
+        Route::delete('/niveaux/{level}', [ClassTemplateController::class, 'destroyLevel'])->name('niveaux.destroy');
+        Route::post('/niveaux/{level}/classes', [ClassTemplateController::class, 'store'])->name('niveaux.classes.store');
+        Route::put('/classes-proposees/{template}', [ClassTemplateController::class, 'update'])->name('classes-proposees.update');
+        Route::delete('/classes-proposees/{template}', [ClassTemplateController::class, 'destroy'])->name('classes-proposees.destroy');
         Route::get('/referentiels/comptes', [ConsoleController::class, 'accounts'])->name('referentiels.comptes');
         Route::get('/referentiels/ecoles', [ConsoleController::class, 'schools'])->name('referentiels.ecoles');
         Route::post('/provinces', [ReferentielController::class, 'storeProvince'])->name('provinces.store');

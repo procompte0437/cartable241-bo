@@ -15,6 +15,9 @@ class School extends Model
 
     public const DEFAULT_TRIAL_DAYS = 90;
 
+    /** Un lycée va de la 6e à la Tle. */
+    public const TYPES = ['college' => 'Collège', 'lycee' => 'Lycée', 'autre' => 'Autre'];
+
     protected $guarded = ['id'];
 
     protected function casts(): array
@@ -106,6 +109,18 @@ class School extends Model
     public function inDirectory(): bool
     {
         return $this->owner_id === null && $this->rev === 0;
+    }
+
+    /** Type choisi par l'admin, sinon d'après le nom : « CES de Ntoum » est un collège, « Collège et Lycée X » un lycée. */
+    public function kind(): string
+    {
+        $words = explode('-', Str::slug((string) $this->name));
+
+        return $this->type ?? match (true) {
+            in_array('lycee', $words, true) => 'lycee',
+            array_intersect(['college', 'ces'], $words) !== [] => 'college',
+            default => 'autre',
+        };
     }
 
     /** Compare deux écoles sans tenir compte des accents ni des majuscules. */

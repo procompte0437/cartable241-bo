@@ -16,8 +16,9 @@
 @media print{.side,.topbar,.back,.head,.noprint,.flash{display:none!important}.shell{display:block}main{padding:0}body{background:#fff}.card{box-shadow:none;border:0;padding:0}tr{break-inside:avoid}.class{break-before:page}}
 .class h3{margin:18px 0 6px}
 </style>
-<a class="back" href="{{ route('gestion.ecole', $school) }}">‹ {{ $school->name }}</a>
-<div class="head"><div><h1>Codes d'accès</h1><p>{{ $school->name }} · année {{ $school->year }}</p></div></div>
+<a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
+<div class="head"><div><h1>{{ $school->name }}</h1><p>Codes d'accès · année {{ $school->year }}</p></div></div>
+<div class="noprint">@include('gestion._ecole_onglets')</div>
 
 <div class="stack">
 <div class="card noprint"><h2>Codes de tout l'établissement</h2>
@@ -65,7 +66,7 @@
 
 <div class="card noprint" id="enseignant"><h2>{{ $edited ? 'Modifier '.$edited->name : 'Ajouter un enseignant' }} @if ($edited)<a href="{{ route('gestion.ecole.codes', $school) }}">Annuler</a>@endif</h2>
   @if ($subjects->isEmpty() || $classes->isEmpty())
-    <p class="mut">{{ $classes->isEmpty() ? 'Cette école n\'a pas encore de classe.' : 'Cette école n\'a pas encore de matière.' }} La direction les ajoute dans l'application, dans « Administration ».</p>
+    <p class="mut">{{ $classes->isEmpty() ? 'Cette école n\'a pas encore de classe.' : 'Cette école n\'a pas encore de matière.' }} <a href="{{ route('gestion.ecole.donnees', [$school, $classes->isEmpty() ? 'classes' : 'matieres']) }}">Ajouter</a></p>
   @else
   <form method="post" action="{{ route('gestion.ecole.codes.store', $school) }}">@csrf
     <input type="hidden" name="uid" value="{{ $edited?->uid }}">

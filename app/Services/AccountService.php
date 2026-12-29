@@ -256,7 +256,10 @@ class AccountService
             $school = empty($data['id']) ? null : School::query()->lockForUpdate()->findOrFail($data['id']);
             $head = $school?->staff()->where('uid', 'owner')->first();
             if (! $head) {
-                return $this->open($data, $name, $phone);
+                $head = $this->open($data, $name, $phone);
+                app(ClassTemplateService::class)->open(School::query()->findOrFail($head->school_id));
+
+                return $head;
             }
             if ($head->account_id) {
                 throw new RuntimeException('Le proviseur est déjà connecté.');
@@ -279,7 +282,7 @@ class AccountService
             'terms' => 3,
             'trial_started_at' => now(),
             'rev' => 1,
-        ];
+        ] + (empty($data['type']) ? [] : ['type' => $data['type']]);
 
         $school = empty($data['id']) ? $this->schoolByName($data, $fields) : $this->claim((int) $data['id'], $fields);
 

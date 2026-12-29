@@ -4,12 +4,16 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\City;
+use App\Models\ClassTemplate;
 use App\Models\Course;
 use App\Models\Grade;
+use App\Models\Level;
 use App\Models\Province;
 use App\Models\School;
+use App\Models\SchoolClass;
 use App\Models\Staff;
 use App\Models\Student;
+use App\Models\Subject;
 use App\Models\User;
 use App\Services\AccountService;
 use App\Services\CodeDeliveryService;
@@ -471,6 +475,134 @@ class CartableTest extends TestCase
         $this->get('/gestion/comptes/nouveau?ecole='.$this->school->id)->assertRedirect("$url/codes");
         $this->post("/gestion/ecoles/{$new->id}/proviseur", ['head' => 'Mme X', 'phone' => '060000071'])->assertSessionHas('ok');
         $this->assertTrue($taken($new->id));
+    }
+
+    public function test_the_console_manages_classes_subjects_and_courses(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        $url = "/gestion/ecoles/{$this->school->id}/donnees";
+        $phone = $this->sync($this->boss);
+        $synced = $this->school->refresh()->last_sync_at;
+        $this->travel(5)->minutes();
+
+        $this->post("$url/classes", ['name' => '6ème'])->assertSessionHas('error'); // « 6e » existe
+        $this->post("$url/classes", ['name' => '4e B'])->assertSessionHas('ok');
+        $class = SchoolClass::query()->where('name', '4e B')->firstOrFail();
+        $this->assertNotNull($class->grades_code);
+        $this->put("$url/classes/{$class->uid}", ['name' => '4e C'])->assertSessionHas('ok');
+        $this->post("$url/matieres", ['name' => 'Anglais'])->assertSessionHas('ok');
+        $english = Subject::query()->where('name', 'Anglais')->firstOrFail();
+        $course = ['class_uid' => $class->uid, 'subject_uid' => $english->uid, 'staff_uid' => 't1', 'coef' => '2,5'];
+        $this->post("$url/cours", $course)->assertSessionHas('ok');
+        $this->post("$url/cours", $course)->assertSessionHas('error'); // déjà dans la classe
+        $this->get("$url/cours?classe={$class->uid}")->assertOk()->assertSee('Anglais')->assertSee('M. Prof')->assertSee('2,5');
+
+        $rows = $this->sync($this->boss, [], $phone->json('cursor'), 'direction')->json('rows');
+        $this->assertContains('4e C', array_column($rows['classes'], 'name'), 'le téléphone reçoit la classe');
+        $this->assertSame([2.5], array_column($rows['courses'], 'coef'));
+        $this->assertTrue($synced->lt($this->school->refresh()->last_sync_at), 'seul un téléphone compte comme synchronisation');
+
+        $this->delete("$url/matieres/{$english->uid}")->assertSessionHas('error'); // enseignée en 4e C
+        $this->delete("$url/classes/k6")->assertSessionHas('error'); // elle a des élèves
+        $this->delete("$url/classes/{$class->uid}")->assertSessionHas('ok');
+        $this->assertTrue($class->refresh()->deleted);
+        $this->delete("$url/matieres/{$english->uid}")->assertSessionHas('ok');
+        $this->sync($this->boss, $this->eval('v1', 'cma', ['a' => 12]))->assertJsonPath('rejected', []);
+        $this->delete("$url/cours/cma")->assertSessionHas('error'); // elle a des notes
+        $this->get("$url/inconnu")->assertNotFound();
+        $this->put("$url/classes/inconnue", ['name' => 'X'])->assertNotFound();
+    }
+
+    public function test_a_school_opens_with_the_classes_of_its_type(): void
+    {
+        $city = City::query()->create(['name' => 'Oyem', 'province_id' => Province::query()->create(['name' => 'Woleu-Ntem'])->id]);
+        $this->actingAs(User::factory()->create());
+        $open = function (string $name, array $more = []) use ($city): School {
+            $this->post('/gestion/ecoles', $more + ['name' => $name, 'city_id' => $city->id, 'head' => 'M. Obiang', 'phone' => '060000070'])->assertSessionHas('ok');
+
+            return School::query()->where('name', $name)->firstOrFail();
+        };
+        $names = fn (School $s): array => $s->classes()->orderBy('position')->pluck('name')->all();
+
+        $college = $names($open('CES de Ntoum'));
+        $this->assertCount(16, $college);
+        $this->assertSame(['6e A', '6e B', '6e C', '6e D', '5e A', '3e D'], [...array_slice($college, 0, 5), end($college)]);
+        $lycee = $names($open('Lycée Neuf'));
+        $this->assertSame([...$college, '2nde S', '2nde LE', '1ère S', '1ère B', '1ère A1', '1ère A2', 'Tle A1', 'Tle A2', 'Tle B', 'Tle C', 'Tle D'], $lycee);
+        $this->assertSame([], $names($open('École Primaire')));
+        $this->assertSame($college, $names($open('Institution Neuve', ['type' => 'college'])), 'le type choisi passe avant le nom');
+
+        // École ouverte avant : l'admin coche ce qui lui manque, le tout est rangé par niveau.
+        $this->setUpSchool();
+        $url = "/gestion/ecoles/{$this->school->id}";
+        $this->get("$url/donnees/classes")->assertOk()->assertSee('Classes proposées')->assertSee('Tle D');
+        $ids = ClassTemplate::query()->whereIn('name', ['Tle D', '6e A', '5e B'])->pluck('id')->all();
+        $this->post("$url/classes-proposees", ['classes' => $ids])->assertSessionHas('ok');
+        $this->post("$url/classes-proposees", ['classes' => $ids])->assertSessionHas('ok'); // pas deux fois
+        $this->assertSame(['6e', '6e A', '5e', '5e B', 'Tle D'], $names($this->school));
+        $this->assertContains('Tle D', array_column($this->sync($this->boss)->json('rows.classes'), 'name'));
+    }
+
+    public function test_the_console_manages_levels_and_proposed_classes(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->get('/gestion/referentiels/classes')->assertOk()->assertSee('2nde LE')->assertSee('6e D');
+        $sixth = Level::query()->where('name', '6e')->firstOrFail();
+
+        $this->post("/gestion/niveaux/{$sixth->id}/classes", ['name' => '6ème A'])->assertSessionHasErrors('name');
+        $this->post("/gestion/niveaux/{$sixth->id}/classes", ['name' => '6e E', 'automatic' => 1])->assertSessionHas('ok');
+        $added = ClassTemplate::query()->where('name', '6e E')->firstOrFail();
+        $this->put("/gestion/classes-proposees/{$added->id}", ['name' => '6e F'])->assertSessionHas('ok');
+        $this->assertSame(['6e F', false], array_values($added->refresh()->only(['name', 'automatic'])));
+        $this->delete("/gestion/classes-proposees/{$added->id}")->assertSessionHas('ok');
+        $this->assertModelMissing($added);
+
+        $this->post('/gestion/niveaux', ['name' => '2nde', 'cycle' => 'primaire'])->assertSessionHasErrors('cycle');
+        $this->post('/gestion/niveaux', ['name' => 'Tle E', 'cycle' => 'lycee'])->assertSessionHas('ok');
+        $level = Level::query()->where('name', 'Tle E')->firstOrFail();
+        $this->put("/gestion/niveaux/{$sixth->id}", ['name' => 'Sixième', 'cycle' => 'college', 'position' => 1])->assertSessionHas('ok');
+        $this->assertSame(['Sixième A', 'Sixième B', 'Sixième C', 'Sixième D'], $sixth->classes()->orderBy('name')->pluck('name')->all());
+        $this->delete("/gestion/niveaux/{$level->id}")->assertSessionHas('ok');
+        $this->assertModelMissing($level);
+    }
+
+    public function test_the_console_manages_students_and_staff(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        $url = "/gestion/ecoles/{$this->school->id}/donnees";
+        $aicha = ['last_name' => 'Mba', 'first_name' => 'Aïcha', 'class_uid' => 'k6', 'sex' => 'F', 'birth_date' => '2014-03-12', 'parent_name' => 'Mme Mba', 'parent_phone' => '077 12 34 56'];
+
+        $this->post("$url/eleves", $aicha)->assertSessionHas('ok');
+        $this->post("$url/eleves", $aicha)->assertSessionHas('error'); // déjà inscrite dans cette classe
+        $this->post("$url/eleves", ['last_name' => 'Mba', 'first_name' => 'Junior', 'class_uid' => 'k5', 'parent_phone' => '+24177123456'])->assertSessionHas('ok');
+        [$first, $second] = Student::query()->where('last_name', 'Mba')->orderBy('id')->get()->all();
+        $this->assertNotNull($first->student_code);
+        $this->assertSame('Mme Mba', $second->parent_name, 'le parent déjà connu est repris');
+        $this->post("$url/eleves", ['last_name' => 'X', 'class_uid' => 'ailleurs'])->assertSessionHasErrors('class_uid');
+        $this->get("$url/eleves?classe=k5&q=junior")->assertOk()->assertSee('Mba Junior')->assertDontSee('Mba Aïcha');
+
+        $this->put("$url/eleves/{$first->uid}", ['class_uid' => 'k5', 'parent_phone' => '066000000', 'famille' => 1] + $aicha)->assertSessionHas('ok');
+        $this->assertSame(['k5', '066000000'], array_values($first->refresh()->only(['class_uid', 'parent_phone'])));
+        $this->assertSame('066000000', $second->refresh()->parent_phone, 'le nouveau numéro suit la famille');
+        $this->put("$url/eleves/{$first->uid}", ['parent_phone' => '066111111'] + $aicha)->assertSessionHas('ok');
+        $this->assertSame('066000000', $second->refresh()->parent_phone, 'cet enfant seulement');
+        $this->delete("$url/eleves/{$first->uid}")->assertSessionHas('ok');
+        $this->assertSame([true, 'Élève retiré', null], array_values($first->refresh()->only(['deleted', 'last_name', 'student_code'])));
+
+        $this->post("$url/personnel", ['name' => 'Mme Ondo', 'role' => 'censeur', 'phone' => '062000000'])->assertSessionHas('ok');
+        $censeur = Staff::query()->where('name', 'Mme Ondo')->firstOrFail();
+        $this->assertSame('censeur', $censeur->role);
+        $this->assertNotNull($censeur->invite_code);
+        $this->put("$url/personnel/t1", ['name' => 'M. Prof Corrigé', 'role' => 'teacher'])->assertSessionHas('ok');
+        $this->assertSame('M. Prof Corrigé', Staff::query()->where('uid', 't1')->value('name'));
+        $this->delete("$url/personnel/t1")->assertSessionHas('ok');
+        $this->assertNull(Course::query()->where('uid', 'cma')->value('staff_uid'), 'la matière reste dans la classe');
+        $this->delete("$url/personnel/owner")->assertSessionHas('error');
+        foreach (['classes', 'eleves', 'personnel', 'matieres', 'cours'] as $table) {
+            $this->get("$url/$table")->assertOk();
+        }
     }
 
     public function test_the_console_edits_and_deletes_accounts(): void

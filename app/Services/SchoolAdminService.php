@@ -13,7 +13,7 @@ use Illuminate\Validation\ValidationException;
 /** Écoles et comptes ajoutés, corrigés ou supprimés depuis le back-office. */
 class SchoolAdminService
 {
-    public const RULES = ['name' => ['required', 'string', 'max:80'], 'city_id' => ['required', 'integer', 'exists:villes,id']];
+    public const RULES = ['name' => ['required', 'string', 'max:80'], 'city_id' => ['required', 'integer', 'exists:villes,id'], 'type' => ['nullable', 'in:college,lycee,autre']];
 
     public const MESSAGES = ['name.required' => 'Écrivez le nom de l\'école.', 'city_id.required' => 'Choisissez une ville.'];
 
@@ -22,7 +22,7 @@ class SchoolAdminService
     /**
      * Ajoute l'école (pas encore ouverte) ou la corrige. Deux écoles d'une même ville n'ont pas le même nom.
      *
-     * @param  array{name: string, city_id: int, phone?: ?string}  $data
+     * @param  array{name: string, city_id: int, phone?: ?string, type?: ?string}  $data
      */
     public function save(School $school, array $data): School
     {
@@ -34,7 +34,7 @@ class SchoolAdminService
         if (! $school->exists) {
             $fields += ['year' => AccountService::currentYear(), 'trial_started_at' => now(), 'rev' => 0];
         }
-        $school->fill($fields + (array_key_exists('phone', $data) ? ['phone' => $data['phone']] : []))->save();
+        $school->fill($fields + array_intersect_key($data, ['phone' => true, 'type' => true]))->save();
 
         return $school;
     }

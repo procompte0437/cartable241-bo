@@ -2,9 +2,9 @@
 @section('title', 'Écoles')
 @section('content')
 @if (request()->routeIs('gestion.referentiels.*'))
-@include('gestion._onglets', ['slot' => new \Illuminate\Support\HtmlString('<a class="btn gold" href="'.e(route('gestion.ecole.nouvelle')).'">+ Nouvelle école</a>')])
+@include('gestion._onglets', ['slot' => new \Illuminate\Support\HtmlString('<a class="btn gold" href="'.e(route('gestion.ecole.nouvelle')).'" data-open="nouvelle">+ Nouvelle école</a>')])
 @else
-<div class="head"><div><div class="eyebrow">Suivi</div><h1>Écoles</h1><p id="nombre" aria-live="polite">{{ $schools->total() }} école(s)</p></div><a class="btn gold" href="{{ route('gestion.ecole.nouvelle') }}">+ Nouvelle école</a></div>
+<div class="head"><div><div class="eyebrow">Suivi</div><h1>Écoles</h1><p id="nombre" aria-live="polite">{{ $schools->total() }} école(s)</p></div><a class="btn gold" href="{{ route('gestion.ecole.nouvelle') }}" data-open="nouvelle">+ Nouvelle école</a></div>
 @endif
 <form class="filters" method="get" data-live>
   <div class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" name="q" value="{{ $q }}" aria-label="Rechercher" placeholder="Nom, ville, proviseur ou numéro…" autocomplete="off"></div>
@@ -37,10 +37,11 @@
     <tbody>
     @foreach ($schools as $school)
       <tr class="link"><td>@include('gestion._ecole')</td><td>@include('gestion._statut')</td><td class="hide-sm">@include('gestion._fin')</td><td class="hide-md mut sm">{{ $school->last_sync_at?->diffForHumans() ?? 'jamais' }}</td>
-        <td class="acts"><div>@include('gestion._ouverture')
+        <td class="acts"><div>@unless ($school->inDirectory())<a class="btn out" href="{{ route('gestion.ecole.donnees', [$school, 'classes']) }}" aria-label="Gérer {{ $school->name }}" title="Classes, élèves, personnel et matières">Gérer</a>@endunless
+          @include('gestion._ouverture')
           @include('gestion._actions', ['dialog' => 'ecole', 'label' => $school->name, 'update' => route('gestion.ecole.modifier', $school),
-            'fill' => ['name' => $school->name, 'province' => $school->place?->province_id, 'city_id' => $school->city_id, 'phone' => $school->phone],
-            'delete' => $school->students_count ? null : route('gestion.ecole.supprimer', $school), 'ask' => 'Supprimer définitivement '.$school->name.' ? On ne pourra pas revenir en arrière.'])
+            'fill' => ['name' => $school->name, 'province' => $school->place?->province_id, 'city_id' => $school->city_id, 'phone' => $school->phone, 'type' => $school->type],
+            'delete' => route('gestion.ecole.supprimer', $school), 'ask' => $school->students_count ? null : 'Supprimer définitivement '.$school->name.' ? On ne pourra pas revenir en arrière.'])
         </div></td></tr>
     @endforeach
     </tbody>
@@ -54,11 +55,22 @@
   <h2>Modifier l'école</h2>
   <label class="f" for="e-name">Nom</label><input id="e-name" name="name" maxlength="80" required>
   <label class="f">Province et ville</label>@include('gestion._lieu', ['bare' => true, 'school' => new \App\Models\School])
+  @include('gestion._type', ['id' => 'e-type'])
   <label class="f" for="e-phone">Téléphone de l'école</label><input id="e-phone" type="tel" name="phone" maxlength="30">
   <div class="row end"><button class="btn out" type="button" data-close>Annuler</button><button class="btn gold">Enregistrer</button></div>
 </form></dialog>
+<dialog id="nouvelle"><form method="post" action="{{ route('gestion.ecole.creer') }}">@csrf<input type="hidden" name="dialogue" value="nouvelle">
+  <h2>Nouvelle école</h2><p class="mut sm">Sans proviseur, elle est ajoutée à la liste et vous l'ouvrez plus tard.</p>
+  <label class="f" for="n-name">Nom</label><input id="n-name" name="name" value="{{ old('name') }}" maxlength="80" required>
+  <label class="f">Province et ville</label>@include('gestion._lieu', ['bare' => true, 'school' => new \App\Models\School])
+  @include('gestion._type', ['id' => 'n-type'])
+  <label class="f" for="n-head">Nom du proviseur ou directeur (facultatif)</label><input id="n-head" name="head" value="{{ old('head') }}" maxlength="60">
+  <label class="f" for="n-phone">Son numéro de téléphone</label><input id="n-phone" type="tel" name="phone" value="{{ old('phone') }}" maxlength="30">
+  <div class="row end"><button class="btn out" type="button" data-close>Annuler</button><button class="btn gold">Ajouter l'école</button></div>
+</form></dialog>
+@if (old('dialogue') === 'nouvelle')<script>document.getElementById('nouvelle').showModal()</script>@endif
 <dialog id="ouvrir"><form method="post">@csrf
-  <h2>Ouvrir l'école</h2><p class="mut sm">Son proviseur ou directeur reçoit un code pour entrer dans l'application.</p>
+  <h2>Ouvrir l'école</h2><p class="mut sm">Son proviseur ou directeur reçoit un code pour entrer dans l'application. Un collège ou un lycée reçoit aussi ses classes.</p>
   <label class="f" for="o-head">Nom du proviseur ou directeur</label><input id="o-head" name="head" maxlength="60" required>
   <label class="f" for="o-phone">Son numéro de téléphone</label><input id="o-phone" type="tel" name="phone" maxlength="30" required>
   <div class="row end"><button class="btn out" type="button" data-close>Annuler</button><button class="btn gold">Ouvrir et créer son code</button></div>
