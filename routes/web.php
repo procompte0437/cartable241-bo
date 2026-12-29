@@ -9,6 +9,7 @@ use App\Http\Controllers\Gestion\ReferentielController;
 use App\Http\Controllers\Gestion\SchoolDataController;
 use App\Http\Controllers\Gestion\StatisticsController;
 use App\Http\Controllers\Gestion\StudentImportController;
+use App\Http\Controllers\Gestion\StudentRecordController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/gestion');
@@ -46,6 +47,9 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::put('/ecoles/{school}/personnel/{uid}/acces', [SchoolDataController::class, 'access'])->name('ecole.personnel.acces');
         Route::post('/ecoles/{school}/classes-proposees', [ClassTemplateController::class, 'apply'])->name('ecole.classes-proposees');
         Route::get('/ecoles/{school}/eleves', [StudentImportController::class, 'form'])->name('ecole.eleves');
+        Route::get('/ecoles/{school}/eleves/{uid}', [StudentRecordController::class, 'show'])->name('ecole.eleve');
+        Route::get('/ecoles/{school}/eleves/{uid}/photo', [StudentRecordController::class, 'photo'])->name('ecole.eleve.photo');
+        Route::get('/ecoles/{school}/eleves/{uid}/{type}/{format}', [StudentRecordController::class, 'export'])->whereIn('type', ['bulletins', 'notes', 'absences'])->whereIn('format', ['excel', 'pdf'])->name('ecole.eleve.export');
         Route::post('/ecoles/{school}/eleves', [StudentImportController::class, 'store'])->name('ecole.eleves.store');
 
         Route::get('/ecoles/{school}/codes', [AccessCodeController::class, 'index'])->name('ecole.codes');

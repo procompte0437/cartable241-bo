@@ -1667,4 +1667,30 @@ class CartableTest extends TestCase
         $directory = School::query()->create(['name' => 'École du répertoire', 'year' => $this->school->year, 'trial_started_at' => now()]);
         $this->get("/gestion/statistiques?ecole={$directory->id}")->assertNotFound();
     }
+
+    public function test_the_console_opens_the_record_of_a_student(): void
+    {
+        $prof = $this->setUpSchool();
+        $this->sync($prof, $this->eval('v1', 'cma', ['a' => 12, 'b' => 8]))->assertJsonPath('rejected', []);
+        Absence::query()->create(['school_id' => $this->school->id, 'uid' => 'x1', 'student_uid' => 'a', 'class_uid' => 'k6', 'day' => $this->school->refresh()->yearStart(), 'slot' => 'M', 'kind' => 'absence', 'reason' => 'Fièvre']);
+        $url = "/gestion/ecoles/{$this->school->id}/eleves/a";
+        $this->get($url)->assertRedirect('/gestion/connexion');
+        $this->actingAs(User::factory()->create());
+
+        $this->get("/gestion/ecoles/{$this->school->id}/donnees/eleves")->assertOk()->assertSee($url);
+        $this->get("/gestion/statistiques?ecole={$this->school->id}&classe=k6")->assertOk()->assertSee($url);
+        $this->get($url)->assertOk()->assertSee('Abessole')->assertSee($this->student('a')->student_code);
+        $this->get("$url?onglet=carte")->assertOk()->assertSee('CARTE SCOLAIRE');
+        $this->get("$url?onglet=bulletins")->assertOk()->assertSee('12,00')->assertSee('1 / 2');
+        $this->get("$url?onglet=notes")->assertOk()->assertSee('Maths');
+        $this->get("$url?onglet=absences")->assertOk()->assertSee('Fièvre');
+        $this->get("$url/bulletins/pdf?annee={$this->school->year}&periode=1")->assertOk()->assertSee('Abessole')->assertDontSee('Biyoghe');
+        foreach (['bulletins', 'notes', 'absences'] as $type) {
+            $this->assertStringStartsWith('PK', $this->get("$url/$type/excel")->assertOk()->getContent());
+            $this->get("$url/$type/pdf")->assertOk();
+        }
+        $this->get("$url/photo")->assertNotFound();
+        $other = School::query()->create(['name' => 'Autre école', 'year' => $this->school->year, 'trial_started_at' => now()]);
+        $this->get("/gestion/ecoles/{$other->id}/eleves/a")->assertNotFound();
+    }
 }

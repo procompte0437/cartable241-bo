@@ -11,7 +11,7 @@
 *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{margin:0;background:#E9EEF5;color:#0E2A4D;font:12px/1.4 system-ui,"Segoe UI",Roboto,Arial,sans-serif}
 .bar{position:sticky;top:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:#0E2A4D;color:#fff;padding:12px 18px}
-.bar button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 18px;background:#FFD23F;color:#0E2A4D;cursor:pointer}
+.bar a{color:#fff;font-weight:700;text-decoration:none;padding:10px 6px}.bar button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 18px;background:#FFD23F;color:#0E2A4D;cursor:pointer}
 section{background:#fff;margin:16px auto;padding:20px;max-width:{{ $cards === null ? '1080px' : '800px' }};overflow-x:auto}
 h1{font-size:17px;margin:0 0 10px}h2{font-size:15px;text-align:center;margin:14px 0}
 table{width:100%;border-collapse:collapse}th,td{border:1px solid #CDD9E8;padding:4px 6px;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}
@@ -23,7 +23,7 @@ th{background:#0E2A4D;color:#fff}tfoot td{background:#EAF1FA;font-weight:700}.r{
 small{color:#4A5D78}.foot{text-align:center;margin:10px 0 0}
 @media print{body{background:#fff}.bar{display:none}section{margin:0;padding:0;max-width:none;overflow:visible}section+section{break-before:page}}
 </style></head><body>
-<div class="bar"><button type="button" onclick="print()">Imprimer ou enregistrer en PDF</button><span>Pour un fichier PDF, choisissez « Enregistrer au format PDF » comme imprimante.</span></div>
+<div class="bar"><a href="{{ $back }}">‹ Retour</a><button type="button" onclick="print()">Imprimer ou enregistrer en PDF</button><span>Pour un fichier PDF, choisissez « Enregistrer au format PDF » comme imprimante.</span></div>
 @foreach ($sheets as $sheet)
 <section><h1>{{ $sheet['title'] }}</h1>
   <table><thead><tr>@foreach ($sheet['head'] as $h)<th>{{ $h }}</th>@endforeach</tr></thead><tbody>

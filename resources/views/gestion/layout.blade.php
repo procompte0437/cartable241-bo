@@ -216,6 +216,7 @@ dialog .row.end{margin-top:18px;justify-content:flex-end}
     @if (session('ok'))<div class="flash ok">✓ {{ session('ok') }}</div>@endif
     @if (session('error'))<div class="flash err">{{ session('error') }}</div>@endif
     @if ($errors->any())<div class="flash err">{{ $errors->first() }}</div>@endif
+    @if (request()->routeIs('gestion.ecoles', 'gestion.comptes', 'gestion.referentiels*', 'gestion.reglages'))<a class="back" href="{{ route('gestion.home') }}">‹ Tableau de bord</a>@endif
     @yield('content')
   </main>
 </div>

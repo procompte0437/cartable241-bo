@@ -3,7 +3,7 @@
 @section('content')
 @php
   $show = fn ($v) => $v === null || $v === '' ? '—' : (is_float($v) ? number_format($v, 2, ',', ' ') : $v);
-  $link = fn (int $i) => match (true) { $school === null => route('gestion.statistiques', ['ecole' => $targets[$i]] + $query), $class === null => route('gestion.statistiques', ['classe' => $targets[$i]] + $query), default => null };
+  $link = fn (int $i) => match (true) { $school === null => route('gestion.statistiques', ['ecole' => $targets[$i]] + $query), $class === null => route('gestion.statistiques', ['classe' => $targets[$i]] + $query), default => route('gestion.ecole.eleve', [$school, $targets[$i], 'depuis' => 'statistiques'] + array_diff_key($query, ['ecole' => 1, 'classe' => 1])) };
 @endphp
 <style>
 .exports{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-bottom:18px}
@@ -11,6 +11,10 @@
 .exports .card{display:flex;flex-direction:column}.exports .card p{flex:1;margin:0 0 14px}.exports h2{margin-bottom:6px}
 .stats th:not(:first-child),.stats td:not(:first-child){text-align:right;padding-left:8px;padding-right:8px}
 </style>
+@php
+  [$to, $where] = match (true) { $class !== null => [route('gestion.statistiques', array_diff_key($query, ['classe' => 1])), $school->name], $school !== null => [route('gestion.statistiques', array_diff_key($query, ['ecole' => 1])), 'Tous les établissements'], default => [route('gestion.home'), 'Tableau de bord'] };
+@endphp
+<a class="back" href="{{ $to }}">‹ {{ $where }}</a>
 <div class="head"><div><h1>Statistiques et rapports</h1><p>{{ $school ? implode(' · ', array_filter([$school->name, $class?->name, \App\Services\StatisticsService::period($school, $term)])) : 'Tous les établissements' }}</p></div></div>
 
 <form class="filters" method="get" action="{{ route('gestion.statistiques') }}">

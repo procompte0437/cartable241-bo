@@ -58,7 +58,7 @@
     @if ($list->isEmpty())<p class="mut sm">Aucun élève dans cette classe.</p>@else
     <div class="scroll"><table><thead><tr><th>Élève</th><th>Code élève</th><th>Parent</th><th>Code parent</th><th class="noprint">Envoi</th></tr></thead><tbody>
     @foreach ($list as $x)
-      <tr><td><b>{{ $x->fullName() }}</b></td><td><span class="code">{{ $x->student_code ?? 'À générer' }}</span></td>
+      <tr><td><a href="{{ route('gestion.ecole.eleve', [$school, $x->uid, 'depuis' => 'codes']) }}"><b>{{ $x->fullName() }}</b></a></td><td><span class="code">{{ $x->student_code ?? 'À générer' }}</span></td>
         <td>{{ $x->parent_name ?? '—' }}<div class="mut sm">{{ collect([$x->parent_phone, $x->parent_email])->filter()->join(' · ') }}</div></td><td><span class="code">{{ $x->family_code ?? 'À générer' }}</span></td>
         <td class="noprint">@include('gestion._etat_envoi', ['state' => $people[\App\Services\CodeDeliveryService::familyKey($x)]['state']])</td></tr>
     @endforeach

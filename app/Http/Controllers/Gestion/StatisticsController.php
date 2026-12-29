@@ -58,7 +58,7 @@ class StatisticsController extends Controller
         };
         $name = Str::slug(implode(' ', array_filter([self::EXPORTS[$type][0], $school->name ?? 'tous les etablissements', $class?->name, $term ? 'periode '.$term : ($school->year ?? '')])));
         if ($format === 'pdf') {
-            return view('gestion.rapport', ['name' => $name, 'sheets' => $sheets, 'cards' => $cards, 'school' => $school]);
+            return view('gestion.rapport', ['name' => $name, 'sheets' => $sheets, 'cards' => $cards, 'school' => $school, 'back' => route('gestion.statistiques', $request->only(['ecole', 'classe', 'periode']))]);
         }
         $sheets = $sheets ?: [['name' => 'Vide', 'title' => 'Aucune donnée pour ce choix.', 'head' => [], 'rows' => []]];
 

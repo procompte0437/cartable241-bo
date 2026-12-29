@@ -90,7 +90,7 @@ class StatisticsService
     /**
      * Une ligne par élève de la classe.
      *
-     * @return array{sheet: Sheet, summary: array{students: int, average: ?float, success: ?float, absences: array{total: int, justified: int, unjustified: int, late: int}}}
+     * @return array{sheet: Sheet, uids: list<string>, summary: array{students: int, average: ?float, success: ?float, absences: array{total: int, justified: int, unjustified: int, late: int}}}
      */
     public function students(School $school, SchoolClass $class, ?int $term): array
     {
@@ -107,6 +107,7 @@ class StatisticsService
 
         return [
             'sheet' => ['name' => $class->name, 'title' => $this->title($school, 'Statistiques', $class, $term), 'head' => ['Élève', 'Matricule', 'Absences', 'Non justifiées', 'Retards', 'Moyenne', 'Rang'], 'rows' => $rows],
+            'uids' => $students->pluck('uid')->all(),
             'summary' => ['students' => $students->count(), 'average' => ReportService::mean($scored), 'success' => self::success($scored), 'absences' => self::add($absences->only($students->pluck('uid')->all()))],
         ];
     }
@@ -132,14 +133,13 @@ class StatisticsService
         $sums = $this->absences($school, $term);
         $by = $students->keyBy('uid');
         $place = array_flip($by->keys()->all());
-        $slot = fn (string $s) => ['M' => 'Matin', 'A' => 'Après-midi'][$s] ?? ((int) $s).' h';
 
         return [
             ['name' => 'Par élève', 'title' => $this->title($school, 'Absences et retards', $class, $term), 'head' => ['Classe', 'Élève', 'Matricule', 'Absences', 'Justifiées', 'Non justifiées', 'Retards'],
                 'rows' => $students->map(fn (Student $s) => [$names[$s->class_uid] ?? 'Sans classe', $s->fullName(), $s->matricule, ...array_values($sums[$s->uid] ?? self::NONE)])->all()],
             ['name' => 'Détail', 'title' => $this->title($school, 'Détail des absences', $class, $term), 'head' => ['Date', 'Moment', 'Classe', 'Élève', 'Type', 'Justifiée', 'Motif'],
                 'rows' => $this->absenceRows($school, $term)->whereIn('student_uid', $by->keys())->sortBy(fn (Absence $a) => [$a->day, $a->slot, $place[$a->student_uid]])
-                    ->map(fn (Absence $a) => [self::day($a->day), $slot($a->slot), $names[$by[$a->student_uid]->class_uid] ?? 'Sans classe', $by[$a->student_uid]->fullName(), $a->kind === 'retard' ? 'Retard' : 'Absence', $a->justified ? 'Oui' : 'Non', $a->reason ?? $a->parent_reason])->values()->all()],
+                    ->map(fn (Absence $a) => [self::day($a->day), self::slot($a->slot), $names[$by[$a->student_uid]->class_uid] ?? 'Sans classe', $by[$a->student_uid]->fullName(), $a->kind === 'retard' ? 'Retard' : 'Absence', $a->justified ? 'Oui' : 'Non', $a->reason ?? $a->parent_reason])->values()->all()],
         ];
     }
 
@@ -196,6 +196,63 @@ class StatisticsService
         }
 
         return $cards;
+    }
+
+    /**
+     * Tout ce qu'une période dit d'un élève : le bulletin publié, sinon le calcul du moment. Les années passées viennent des bulletins publiés.
+     *
+     * @return list<array<string, mixed>> la plus récente d'abord
+     */
+    public function studentCards(School $school, Student $student): array
+    {
+        $cards = Report::query()->where('school_id', $school->id)->where('student_uid', $student->uid)->where('deleted', false)->get()->mapWithKeys(fn (Report $r) => [$r->year.'.'.$r->term => $r->data])->all();
+        if ($student->class_uid !== null && $school->classes()->where('uid', $student->class_uid)->exists()) {
+            foreach ($this->gradedTerms($school) as $term) {
+                if (! isset($cards[$school->year.'.'.$term])) {
+                    $card = collect($this->reports->compute($school, $student->class_uid, $term))->firstWhere('uid', $student->uid);
+                    if ($card !== null && $card['avg'] !== null) {
+                        $cards[$school->year.'.'.$term] = $card;
+                    }
+                }
+            }
+        }
+        krsort($cards);
+
+        return array_values($cards);
+    }
+
+    /**
+     * Chaque note de l'année en cours, par période puis par matière.
+     *
+     * @return Sheet
+     */
+    public function studentGrades(School $school, Student $student): array
+    {
+        $subjects = Subject::query()->where('school_id', $school->id)->pluck('name', 'uid');
+        $grades = Grade::query()->where('school_id', $school->id)->where('student_uid', $student->uid)->where('deleted', false)->get()->keyBy('eval_uid');
+        $evaluations = Evaluation::query()->where('school_id', $school->id)->where('year', $school->year)->whereIn('uid', $grades->keys())->where('deleted', false)->get();
+        $courses = Course::query()->where('school_id', $school->id)->whereIn('uid', $evaluations->pluck('course_uid'))->pluck('subject_uid', 'uid');
+        $name = fn (Evaluation $e): string => $subjects[$courses[$e->course_uid] ?? ''] ?? 'Matière';
+
+        return ['name' => 'Notes', 'title' => implode(' · ', [$school->name, 'Notes de '.$student->fullName(), self::period($school, null)]), 'head' => ['Période', 'Matière', 'Évaluation', 'Date', 'Note', 'Sur', 'Poids'],
+            'rows' => $evaluations->filter(fn (Evaluation $e) => $grades[$e->uid]->absent || $grades[$e->uid]->value !== null)->sortBy(fn (Evaluation $e) => [$e->term, $name($e), $e->held_on])
+                ->map(fn (Evaluation $e) => [self::term($school, $e->term), $name($e), $e->title, self::day($e->held_on), $grades[$e->uid]->absent ? 'Abs' : $grades[$e->uid]->value, $e->max, $e->weight])->values()->all()];
+    }
+
+    /**
+     * @return array{sum: array{total: int, justified: int, unjustified: int, late: int}, sheet: Sheet}
+     */
+    public function studentAbsences(School $school, Student $student): array
+    {
+        $rows = $this->absenceRows($school, null)->where('student_uid', $student->uid);
+
+        return ['sum' => $this->sum($rows), 'sheet' => ['name' => 'Absences', 'title' => implode(' · ', [$school->name, 'Absences de '.$student->fullName(), self::period($school, null)]), 'head' => ['Date', 'Moment', 'Type', 'Justifiée', 'Motif'],
+            'rows' => $rows->sortBy(fn (Absence $a) => [$a->day, $a->slot])->map(fn (Absence $a) => [self::day($a->day), self::slot($a->slot), $a->kind === 'retard' ? 'Retard' : 'Absence', $a->justified ? 'Oui' : 'Non', $a->reason ?? $a->parent_reason])->values()->all()]];
+    }
+
+    private static function slot(string $slot): string
+    {
+        return ['M' => 'Matin', 'A' => 'Après-midi'][$slot] ?? ((int) $slot).' h';
     }
 
     /** @return Sheet */
@@ -309,12 +366,19 @@ class StatisticsService
     /** @return Collection<string, array{total: int, justified: int, unjustified: int, late: int}> par élève */
     private function absences(School $school, ?int $term): Collection
     {
-        return $this->absenceRows($school, $term)->groupBy('student_uid')->map(function (Collection $rows) {
-            $away = $rows->where('kind', '!=', 'retard');
-            $justified = $away->where('justified', true)->count();
+        return $this->absenceRows($school, $term)->groupBy('student_uid')->map(fn (Collection $rows) => $this->sum($rows));
+    }
 
-            return ['total' => $away->count(), 'justified' => $justified, 'unjustified' => $away->count() - $justified, 'late' => $rows->count() - $away->count()];
-        });
+    /**
+     * @param  Collection<int, Absence>  $rows
+     * @return array{total: int, justified: int, unjustified: int, late: int}
+     */
+    private function sum(Collection $rows): array
+    {
+        $away = $rows->where('kind', '!=', 'retard');
+        $justified = $away->where('justified', true)->count();
+
+        return ['total' => $away->count(), 'justified' => $justified, 'unjustified' => $away->count() - $justified, 'late' => $rows->count() - $away->count()];
     }
 
     /** @return array{total: int, justified: int, unjustified: int, late: int} */
@@ -349,7 +413,7 @@ class StatisticsService
         return implode(' · ', array_filter([$school->name, $what, $class?->name, self::period($school, $term)]));
     }
 
-    private static function day(?string $iso): ?string
+    public static function day(?string $iso): ?string
     {
         return $iso ? implode('/', array_reverse(explode('-', $iso))) : null;
     }

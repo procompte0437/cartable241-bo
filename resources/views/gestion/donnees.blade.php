@@ -10,7 +10,7 @@
   $blocked = match (true) { $table === 'eleves' && $classes->isEmpty() => 'classes', $table === 'cours' && $classes->isEmpty() => 'classes', $table === 'cours' && $subjects->isEmpty() => 'matieres', default => null };
   $decimal = fn ($n) => str_replace('.', ',', (string) (float) $n);
 @endphp
-<a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
+@if ($chosen && in_array($table, ['eleves', 'cours']))<a class="back" href="{{ route('gestion.ecole.donnees', [$school, 'classes']) }}">‹ Classes</a>@else<a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>@endif
 <div class="head"><div><h1>{{ $school->name }}</h1><p id="nombre" aria-live="polite">{{ $rows->total() }} {{ Str::plural(\App\Http\Controllers\Gestion\SchoolDataController::TABLES[$table], $rows->total() < 2 ? 1 : 2) }}{{ $table === 'cours' && $chosen ? ' en '.$chosen->name : '' }}</p></div>
   <div class="row">@if ($table === 'eleves')<a class="btn out" href="{{ route('gestion.ecole.eleves', $school) }}">Importer une liste</a>@endif
   @if ($missing->isNotEmpty())<button class="btn out" type="button" data-open="proposees">Classes proposées</button>@endif
@@ -37,13 +37,13 @@
       $taught = $table === 'personnel' ? $courses->where('staff_uid', $x->uid)->pluck('class_uid')->unique()->map(fn ($c) => $classNames[$c] ?? null)->filter() : null;
     @endphp
     @if ($table === 'personnel' && ($loop->first || $rows[$loop->index - 1]->isTeacher() !== $x->isTeacher()))<tr class="group"><th colspan="4" scope="rowgroup">{{ $x->isTeacher() ? 'Enseignants' : 'Administration' }}</th></tr>@endif
-    <tr @class(['link' => $table === 'classes', 'off' => $table === 'personnel' && $x->disabled])>
+    <tr @class(['link' => in_array($table, ['classes', 'eleves']), 'off' => $table === 'personnel' && $x->disabled])>
     @switch($table)
       @case('classes')
         <td><a href="{{ route('gestion.ecole.donnees', [$school, 'eleves', 'classe' => $x->uid]) }}" style="text-decoration:none"><b>{{ $x->name }}</b></a></td><td>{{ $students[$x->uid] ?? 0 }} <span class="mut sm">élève(s)</span></td><td class="hide-sm">{{ $courses->where('class_uid', $x->uid)->count() }}</td>
         @break
       @case('eleves')
-        <td><b>{{ $label }}</b>@if ($x->matricule)<div class="mut sm">{{ $x->matricule }}</div>@endif</td><td>{{ $classNames[$x->class_uid] ?? 'Sans classe' }}</td><td class="hide-sm">{{ $x->parent_name ?? '—' }}<div class="mut sm">{{ $x->parent_phone }}</div></td>
+        <td><a href="{{ route('gestion.ecole.eleve', [$school, $x->uid]) }}" style="text-decoration:none"><b>{{ $label }}</b></a>@if ($x->matricule)<div class="mut sm">{{ $x->matricule }}</div>@endif</td><td>{{ $classNames[$x->class_uid] ?? 'Sans classe' }}</td><td class="hide-sm">{{ $x->parent_name ?? '—' }}<div class="mut sm">{{ $x->parent_phone }}</div></td>
         @break
       @case('personnel')
         <td><b>{{ $x->name }}</b><div class="mut sm">{{ collect([$x->phone, $x->email])->filter()->join(' · ') }}</div></td><td>{{ $x->roleName() }}@if ($x->disabled) <span class="pill p-expire">Désactivé</span>@endif</td><td class="hide-md mut sm">{{ $taught->join(', ') ?: '—' }}</td>
