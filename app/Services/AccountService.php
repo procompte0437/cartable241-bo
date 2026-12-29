@@ -19,15 +19,17 @@ use RuntimeException;
  * Comptes et rattachements.
  *
  * Personne ne se donne lui-même accès à une école : on y entre avec un code remis
- * par la direction (enseignant, parent ou élève). Seule la création d'une nouvelle
- * école est libre.
+ * par l'école ou par Cartable241, et ce code suffit : ni numéro, ni mot de passe. Il reste
+ * valable jusqu'à ce qu'on le change. Les anciennes versions de l'application se connectent
+ * encore avec un numéro et un code à 6 chiffres.
  */
 class AccountService
 {
     /** Sans 0/O, 1/I/L : les codes sont recopiés à la main depuis un papier. */
     private const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
-    public const MAX_PARENTS = 4;
+    /** Téléphones connectés pour un même enfant, tous parents confondus. */
+    public const MAX_PARENTS = 8;
 
     private const MAX_LOGIN_FAILURES = 8;
 
@@ -37,6 +39,17 @@ class AccountService
         $phone = trim($phone);
 
         return (str_starts_with($phone, '+') ? '+' : '').preg_replace('/\D+/', '', $phone);
+    }
+
+    private static function validPhone(string $phone): string
+    {
+        $phone = self::normalizePhone($phone);
+        $digits = strlen(ltrim($phone, '+'));
+        if ($digits < 8 || $digits > 15) {
+            throw new RuntimeException('Numéro de téléphone invalide.');
+        }
+
+        return $phone;
     }
 
     /** Un code facile (111111, 123456…) est accepté : l'application prévient seulement qu'il est faible. */
@@ -76,11 +89,7 @@ class AccountService
      */
     public function register(array $data): array
     {
-        $phone = self::normalizePhone($data['phone']);
-        $digits = strlen(ltrim($phone, '+'));
-        if ($digits < 8 || $digits > 15) {
-            throw new RuntimeException('Numéro de téléphone invalide.');
-        }
+        $phone = self::validPhone($data['phone']);
         self::assertCode($data['code']);
         $name = Str::limit(trim($data['name']), 60, '');
         if ($name === '') {
@@ -108,7 +117,7 @@ class AccountService
             } elseif (! empty($data['school']['id']) || trim((string) ($data['school']['name'] ?? '')) !== '') {
                 $this->createSchool($account, $data['school']);
             } else {
-                throw new RuntimeException('Entrez le code remis par l\'école, ou le nom de votre établissement.');
+                throw new RuntimeException('Entrez le code qui vous a été remis. Le compte du proviseur ou directeur est créé par Cartable241.');
             }
 
             return [$account->refresh(), $this->issueToken($account, $data['device'] ?? null)];
@@ -140,6 +149,60 @@ class AccountService
         return [$account, $this->issueToken($account, $device)];
     }
 
+    /**
+     * Le code remis suffit pour entrer. Le personnel retrouve toujours le même compte ; chez les familles,
+     * chaque téléphone a le sien, pour qu'un parent ne voie jamais ce que l'autre a ajouté de son côté.
+     *
+     * @return array{0: Account, 1: string}
+     */
+    public function enter(string $code, ?string $device): array
+    {
+        $invite = $this->findInvite($code);
+        $record = $invite['record'];
+
+        return DB::transaction(function () use ($code, $device, $invite, $record) {
+            School::query()->lockForUpdate()->findOrFail($record->school_id);
+            $record->refresh();
+            $account = $invite['type'] === 'staff' ? $record->account : null;
+            if (! $account) {
+                if ($invite['type'] !== 'staff') {
+                    $this->makeRoom($record, $invite['type']);
+                }
+                $name = match ($invite['type']) {
+                    'staff' => $record->name,
+                    'parent' => $record->parent_name ?: 'Parent de '.$record->fullName(),
+                    default => $record->fullName(),
+                };
+                $account = Account::query()->create(['name' => Str::limit($name, 57)]);
+                $this->attach($account, $code, true);
+            }
+            if ($account->blocked) {
+                throw new RuntimeException('Ce compte est suspendu. Contactez Cartable241.');
+            }
+            $account->last_device = $this->device($device) ?? $account->last_device;
+            $account->save();
+            $account->scope = $invite['type'] === 'staff' ? ['s'.$record->school_id] : null;
+
+            return [$account, $this->issueToken($account, $device)];
+        });
+    }
+
+    /** Trop de téléphones pour cet enfant : le plus ancien compte ouvert par un code laisse sa place. */
+    private function makeRoom(Student $student, string $relation): void
+    {
+        $links = $student->links()->with('account')->where('relation', $relation)->orderBy('id')->get();
+        $old = $links->filter(fn (StudentLink $l) => $this->disposable($l->account))->take(max(0, $links->count() - self::MAX_PARENTS + 1));
+        foreach ($old as $link) {
+            $this->destroy($link->account, false);
+        }
+    }
+
+    /** Compte de famille ouvert par un code : il se recrée en entrant le code de nouveau. */
+    private function disposable(Account $account): bool
+    {
+        return $account->phone === null && ! $account->blocked && ! $account->staff()->exists();
+    }
+
     /** Vérifie le code d'un compte déjà connecté, avec la même limite d'essais que la connexion. */
     public function assertOwnCode(Account $account, string $code): void
     {
@@ -147,10 +210,19 @@ class AccountService
         if (RateLimiter::tooManyAttempts($key, self::MAX_LOGIN_FAILURES)) {
             throw new RuntimeException('Trop d\'essais. Réessayez dans quelques minutes.');
         }
-        if (! Hash::check($code, $account->code_hash)) {
+        if (! ($account->code_hash && Hash::check($code, $account->code_hash)) && ! $this->opens($account, $code)) {
             RateLimiter::hit($key, 900);
             throw new RuntimeException('Code incorrect.');
         }
+    }
+
+    /** Ce code remis par l'école est-il un de ceux de ce compte ? */
+    private function opens(Account $account, string $code): bool
+    {
+        $code = self::normalizeInvite($code);
+
+        return strlen($code) === 9 && ($account->staff()->where('invite_code', $code)->exists()
+            || $account->links()->whereHas('student', fn ($q) => $q->where('parent_code', $code)->orWhere('student_code', $code))->exists());
     }
 
     /** Un nouveau code déconnecte les autres téléphones. */
@@ -163,27 +235,58 @@ class AccountService
         RateLimiter::clear('login:'.$account->phone);
     }
 
+    /** Ouvre une école avec un compte qui existe déjà (école de démonstration). */
     public function createSchool(Account $account, array $data): School
     {
+        return DB::transaction(fn () => $this->open($data, $account->name, $account->phone, $account)->school);
+    }
+
+    /**
+     * L'administration crée l'accès du proviseur : l'école est ouverte et un code l'attend.
+     * Tant qu'il n'est pas connecté, on peut corriger son nom et son numéro ; son code ne change pas.
+     *
+     * @param  array{id?: int, name?: string, city_id?: int}  $data
+     */
+    public function inviteHead(array $data, string $name, string $phone): Staff
+    {
+        $name = trim($name);
+        $phone = self::validPhone($phone);
+
+        return DB::transaction(function () use ($data, $name, $phone) {
+            $school = empty($data['id']) ? null : School::query()->lockForUpdate()->findOrFail($data['id']);
+            $head = $school?->staff()->where('uid', 'owner')->first();
+            if (! $head) {
+                return $this->open($data, $name, $phone);
+            }
+            if ($head->account_id) {
+                throw new RuntimeException('Le proviseur est déjà connecté.');
+            }
+            $school->fill(['head' => $name, 'phone' => $phone])->forceFill(['rev' => $school->rev + 1])->save();
+            $head->forceFill(['name' => $name, 'phone' => $phone, 'client_updated_at' => now()->getTimestampMs(), 'rev' => $school->rev])->save();
+
+            return $head;
+        });
+    }
+
+    /** La direction reçoit toujours un code, qui l'attend si elle n'a pas encore de compte. */
+    private function open(array $data, string $name, string $phone, ?Account $account = null): Staff
+    {
         $fields = [
-            'owner_id' => $account->id,
-            'head' => $account->name,
-            'phone' => $account->phone,
+            'owner_id' => $account?->id,
+            'head' => $name,
+            'phone' => $phone,
             'year' => self::currentYear(),
             'terms' => 3,
             'trial_started_at' => now(),
             'rev' => 1,
         ];
 
-        return DB::transaction(function () use ($account, $data, $fields) {
-            $school = empty($data['id']) ? $this->schoolByName($data, $fields) : $this->claim((int) $data['id'], $fields);
-            Staff::query()->create([
-                'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account->id, 'name' => $account->name,
-                'phone' => $account->phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,
-            ]);
+        $school = empty($data['id']) ? $this->schoolByName($data, $fields) : $this->claim((int) $data['id'], $fields);
 
-            return $school;
-        });
+        return Staff::query()->create([
+            'school_id' => $school->id, 'uid' => 'owner', 'account_id' => $account?->id, 'invite_code' => self::inviteCode('E'), 'name' => $name,
+            'phone' => $phone, 'role' => 'direction', 'client_updated_at' => now()->getTimestampMs(), 'rev' => 1,
+        ]);
     }
 
     /** École choisie dans la liste : la direction reprend sa fiche du répertoire. */
@@ -191,7 +294,7 @@ class AccountService
     {
         // Condition vérifiée à l'écriture : deux inscriptions simultanées ne prennent pas la même fiche.
         if (School::query()->whereKey($id)->whereNull('owner_id')->where('rev', 0)->where('blocked', false)->update($fields) !== 1) {
-            throw new RuntimeException('Cet établissement a déjà son espace. Demandez un code à sa direction.');
+            throw new RuntimeException('Cet établissement a déjà son espace, ou il est suspendu.');
         }
 
         return School::query()->findOrFail($id);
@@ -243,40 +346,68 @@ class AccountService
         if ($student->parent_key === null) {
             return null;
         }
-        $phone = self::normalizePhone((string) $student->parent_phone);
-        $local = preg_match('/^(\+|00)?241/', $phone) ? '0'.$student->parent_key : $phone; // le numéro qu'il tapera pour se connecter
-        $known = Account::query()->whereIn('phone', [$phone, $local, '+241'.$student->parent_key, '0'.$student->parent_key])->exists();
+        $phone = $this->phoneToRegister($student->parent_phone);
 
-        return $known ? null : ['name' => $student->parent_name, 'phone' => $local];
+        return $phone === null ? null : ['name' => $student->parent_name, 'phone' => $phone];
+    }
+
+    /** Le numéro que la personne tapera pour se connecter ; null s'il manque ou s'il a déjà un compte. */
+    public function phoneToRegister(?string $written): ?string
+    {
+        $key = SiblingService::key($written);
+        if ($key === null) {
+            return null;
+        }
+        $phone = self::normalizePhone((string) $written);
+        $local = preg_match('/^(\+|00)?241/', $phone) ? '0'.$key : $phone;
+
+        return Account::query()->whereIn('phone', [$phone, $local, '+241'.$key, '0'.$key])->exists() ? null : $local;
     }
 
     /** Rattache le compte grâce à un code. Renvoie l'espace à ouvrir. */
-    public function join(Account $account, string $code): string
+    public function join(Account $account, string $code, ?string $token = null): string
     {
-        return $this->attach($account, $code) ?? throw new RuntimeException('Cet élève est déjà dans votre espace.');
+        return DB::transaction(function () use ($account, $code, $token) {
+            $space = $this->attach($account, $code);
+            $invite = $this->findInvite($code);
+            $opened = ($invite['type'] === 'staff' ? 's' : 'f').$invite['record']->school_id;
+            if ($account->scope !== null && ! in_array($opened, $account->scope, true)) {
+                $space ??= 'family';
+                $account->scope = [...$account->scope, $opened];
+                AccountToken::query()->where('token_hash', hash('sha256', (string) $token))->first()?->update(['scope' => $account->scope]);
+            }
+
+            return $space ?? throw new RuntimeException('Cet élève est déjà dans votre espace.');
+        });
     }
 
     /** Un code parent ouvre l'élève et ses frères et sœurs. Renvoie null si le code n'apporte rien de nouveau. */
-    private function attach(Account $account, string $code): ?string
+    private function attach(Account $account, string $code, bool $many = false): ?string
     {
         $invite = $this->findInvite($code);
         $record = $invite['record'];
 
-        return DB::transaction(function () use ($account, $invite, $record) {
+        return DB::transaction(function () use ($account, $invite, $record, $many) {
             $school = School::query()->lockForUpdate()->findOrFail($record->school_id);
             $record->refresh();
 
             if ($invite['type'] === 'staff') {
-                if ($record->invite_code === null || $record->account_id) {
-                    throw new RuntimeException('Ce code a déjà servi.');
+                if ($record->account_id === $account->id) {
+                    return 's'.$school->id;
+                }
+                if ($record->account_id) {
+                    throw new RuntimeException('Ce code est déjà utilisé par un autre compte. Déconnectez-vous, puis entrez-le dans « Se connecter ».');
                 }
                 if (Staff::query()->where('school_id', $school->id)->where('account_id', $account->id)->where('deleted', false)->exists()) {
                     throw new RuntimeException('Vous faites déjà partie de cette école.');
                 }
                 $record->account_id = $account->id;
-                $record->invite_code = null;
                 $record->rev = ++$school->rev;
                 $record->save();
+                if ($record->uid === 'owner' && $school->owner_id === null) {
+                    $school->owner_id = $account->id;
+                    $school->trial_started_at = now(); // l'essai part de sa première connexion
+                }
                 $school->save();
 
                 return 's'.$school->id;
@@ -295,7 +426,7 @@ class AccountService
                 return $account->links()->count() > $before ? 'family' : null;
             }
             $same = $record->links()->where('relation', $invite['type'])->count();
-            if ($invite['type'] === 'student' && $same >= 1) {
+            if (! $many && $invite['type'] === 'student' && $same >= 1) {
                 throw new RuntimeException('Cet élève a déjà son compte.');
             }
             if ($same >= self::MAX_PARENTS) {
@@ -308,6 +439,27 @@ class AccountService
             }
 
             return 'family';
+        });
+    }
+
+    /** Prépare d'un coup les codes qui manquent à une école. Un code déjà donné ne change jamais. */
+    public function fillCodes(School $school): void
+    {
+        DB::transaction(function () use ($school) {
+            $locked = School::query()->lockForUpdate()->findOrFail($school->id);
+            $fill = function (iterable $rows, array $codes) use ($locked) {
+                foreach ($rows as $row) {
+                    foreach ($codes as $column => $prefix) {
+                        $row->{$column} ??= self::inviteCode($prefix);
+                    }
+                    $row->rev = ++$locked->rev;
+                    $row->save();
+                }
+            };
+            $fill($locked->staff()->whereNull('invite_code')->get(), ['invite_code' => 'E']);
+            $fill($locked->students()->where(fn ($q) => $q->whereNull('parent_code')->orWhereNull('student_code'))->get(), ['parent_code' => 'P', 'student_code' => 'S']);
+            $fill($locked->classes()->whereNull('grades_code')->get(), ['grades_code' => 'N']);
+            $locked->save();
         });
     }
 
@@ -338,7 +490,7 @@ class AccountService
     public function destroy(Account $account, bool $withSchools): void
     {
         DB::transaction(function () use ($account, $withSchools) {
-            $schools = School::query()->where('owner_id', $account->id)->get();
+            $schools = School::query()->where('owner_id', $account->id)->when($account->scope !== null, fn ($q) => $q->whereIn('id', $account->staff()->select('school_id')))->get();
             if ($schools->isNotEmpty() && ! $withSchools) {
                 throw new RuntimeException('Ce compte a créé « '.$schools->pluck('name')->join(' », « ').' ». Le supprimer efface aussi l\'école et toutes ses données.');
             }
@@ -348,10 +500,16 @@ class AccountService
             foreach ($account->links()->with('student')->get() as $link) {
                 $this->unlink($link);
             }
-            foreach (Staff::query()->where('account_id', $account->id)->get() as $staff) {
+            foreach ($account->staff()->get() as $staff) {
                 $school = School::query()->lockForUpdate()->findOrFail($staff->school_id);
-                $staff->forceFill(['account_id' => null, 'invite_code' => $staff->deleted ? null : self::inviteCode('E'), 'rev' => ++$school->rev])->save();
+                $staff->forceFill(['account_id' => null, 'invite_code' => self::inviteCode('E'), 'rev' => ++$school->rev])->save();
                 $school->save();
+            }
+            $account->scope = null;
+            if ($account->staff()->exists() || $account->links()->exists()) {
+                $account->tokens()->whereNotNull('scope')->delete(); // le reste du compte appartient à d'autres écoles
+
+                return;
             }
             $account->delete();
         });
@@ -369,13 +527,20 @@ class AccountService
         if (! $row->last_used_at || $row->last_used_at->lt(now()->subMinutes(5))) {
             $row->forceFill(['last_used_at' => now()])->save();
         }
+        if ($row->account) {
+            $row->account->scope = $row->scope;
+        }
 
         return $row->account;
     }
 
     public function forgetToken(string $token): void
     {
-        AccountToken::query()->where('token_hash', hash('sha256', $token))->delete();
+        $row = AccountToken::query()->where('token_hash', hash('sha256', $token))->first();
+        $row?->delete();
+        if ($row?->account && $this->disposable($row->account) && ! $row->account->tokens()->exists()) {
+            $this->destroy($row->account, false);
+        }
     }
 
     /** Ce que le téléphone garde du compte : ses espaces (écoles, famille). */
@@ -398,7 +563,7 @@ class AccountService
     private function issueToken(Account $account, ?string $device): string
     {
         $token = Str::random(48);
-        $account->tokens()->create(['token_hash' => hash('sha256', $token), 'device' => $this->device($device), 'last_used_at' => now()]);
+        $account->tokens()->create(['token_hash' => hash('sha256', $token), 'device' => $this->device($device), 'last_used_at' => now(), 'scope' => $account->scope]);
 
         return $token;
     }

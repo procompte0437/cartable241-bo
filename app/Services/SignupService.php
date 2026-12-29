@@ -58,6 +58,7 @@ class SignupService
                 $locked->save();
             }
             app(StudentPhotoService::class)->store($locked->id, $student->uid, $photo);
+            app(AlertService::class)->signedUp($locked, $student);
         });
     }
 
@@ -72,6 +73,6 @@ class SignupService
 
     private function ensureOpen(School $school): void
     {
-        abort_if($school->owner_id === null || $school->blocked || $school->isExpired(), 422, 'Cet établissement n\'utilise pas encore Cartable241.');
+        abort_if($school->inDirectory() || $school->blocked || $school->isExpired(), 422, 'Cet établissement n\'utilise pas encore Cartable241.');
     }
 }

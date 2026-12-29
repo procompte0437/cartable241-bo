@@ -7,7 +7,7 @@
 
 <div class="grid g2" id="choose">
   <div class="card"><h2>1. Remplir le modèle</h2>
-    <p class="mut">Une ligne par élève : nom, prénom, classe, sexe, date et lieu de naissance, matricule, téléphone et nom du parent. Seul le nom est obligatoire. Un autre fichier Excel marche aussi, avec un titre en haut de chaque colonne.</p>
+    <p class="mut">Une ligne par élève : nom, prénom, classe, sexe, date et lieu de naissance, matricule, téléphone, nom et e-mail du parent. Seul le nom est obligatoire. Un autre fichier Excel marche aussi, avec un titre en haut de chaque colonne.</p>
     <button class="btn out" type="button" id="template">Télécharger le modèle Excel</button>
   </div>
   <div class="card"><h2>2. Envoyer la liste</h2>

@@ -39,6 +39,6 @@ class StudentImportController extends Controller
     /** Une école du répertoire peut encore être prise par n'importe qui : on n'y met pas de données d'élèves. */
     private function ensureOwned(School $school): void
     {
-        abort_if($school->owner_id === null, 404);
+        abort_if($school->inDirectory(), 404);
     }
 }

@@ -104,7 +104,7 @@ class ReportService
             $locked = School::query()->lockForUpdate()->findOrFail($school->id);
             $now = now()->getTimestampMs();
             $this->withdraw($locked, $classUid, $term); // un élève parti entre-temps ne garde pas l'ancien
-            $count = 0;
+            $done = [];
             foreach ($this->compute($locked, $classUid, $term) as $data) {
                 if ($data['avg'] === null) {
                     continue; // aucune note : pas de bulletin vide
@@ -114,11 +114,12 @@ class ReportService
                     'student_uid' => $data['uid'], 'class_uid' => $classUid, 'term' => $term, 'data' => $data + ['publishedAt' => $now],
                     'deleted' => false, 'client_updated_at' => $now, 'rev' => ++$locked->rev,
                 ]);
-                $count++;
+                $done[] = $data['uid'];
             }
             $locked->save();
+            app(AlertService::class)->reportsPublished($locked, $classUid, $term, $done);
 
-            return $count;
+            return count($done);
         });
     }
 
@@ -126,16 +127,21 @@ class ReportService
     {
         DB::transaction(function () use ($school, $classUid, $term) {
             $locked = School::query()->lockForUpdate()->findOrFail($school->id);
-            $this->withdraw($locked, $classUid, $term);
+            app(AlertService::class)->reportsWithdrawn($locked, $term, $this->withdraw($locked, $classUid, $term));
             $locked->save();
         });
     }
 
-    private function withdraw(School $locked, string $classUid, int $term): void
+    /** @return string[] élèves dont le bulletin est retiré */
+    private function withdraw(School $locked, string $classUid, int $term): array
     {
+        $students = [];
         foreach (Report::query()->where('school_id', $locked->id)->where('year', $locked->year)->where('class_uid', $classUid)->where('term', $term)->where('deleted', false)->get() as $report) {
             $report->forceFill(['deleted' => true, 'rev' => ++$locked->rev])->save();
+            $students[] = $report->student_uid;
         }
+
+        return $students;
     }
 
     /** @return array<string, array<string, float|null>> moyenne par matière puis par élève */

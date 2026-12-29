@@ -53,6 +53,7 @@ class YearService
                     $touch($new(Payment::class, 'pa'), ['student_uid' => $s->uid, 'year' => $next, 'amount' => -$left, 'paid_on' => $today, 'method' => 'remise', 'number' => 'AV-'.Str::upper(Str::random(8)), 'reference' => 'Trop-perçu '.$from]);
                 }
                 if (isset($moves[$s->uid])) {
+                    $s->historyYear = $next; // un redoublant garde sa classe, mais commence une nouvelle année
                     $touch($s, ['class_uid' => $moves[$s->uid] === self::OUT ? null : $moves[$s->uid]]);
                 }
             }

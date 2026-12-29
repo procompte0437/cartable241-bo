@@ -3,7 +3,6 @@
 namespace App\Http\Middleware;
 
 use App\Models\School;
-use App\Models\Staff;
 use App\Services\AccountService;
 use Closure;
 use Illuminate\Http\Request;
@@ -20,8 +19,7 @@ class EnsureSchoolStaff
     public function handle(Request $request, Closure $next, ?string $role = null): Response
     {
         $account = $request->attributes->get('account');
-        $staff = Staff::query()->where('school_id', (int) $request->route('school'))
-            ->where('account_id', $account->id)->where('deleted', false)->first();
+        $staff = $account->staff()->where('school_id', (int) $request->route('school'))->first();
 
         $refuse = fn (string $message) => response()->json(['message' => $message, 'account' => $this->accounts->payload($account)], 403);
         if (! $staff) {

@@ -4,16 +4,22 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\City;
+use App\Models\Course;
 use App\Models\Grade;
 use App\Models\Province;
 use App\Models\School;
 use App\Models\Staff;
 use App\Models\Student;
 use App\Models\User;
+use App\Services\AccountService;
+use App\Services\CodeDeliveryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class CartableTest extends TestCase
@@ -34,6 +40,10 @@ class CartableTest extends TestCase
 
     private function register(string $phone, string $name, array $with): string
     {
+        if (isset($with['school'])) { // école déjà ouverte par sa direction
+            return app(AccountService::class)->register(['phone' => $phone, 'name' => $name, 'code' => '241241'] + $with)[1];
+        }
+
         return $this->postJson('/api/app/register', ['phone' => $phone, 'name' => $name, 'code' => '241241', 'code_confirmation' => '241241'] + $with)
             ->assertCreated()->json('token');
     }
@@ -89,13 +99,15 @@ class CartableTest extends TestCase
         $base = ['phone' => '060000009', 'name' => 'X', 'code' => '241241', 'code_confirmation' => '241241'];
         $this->postJson('/api/app/register', $base)->assertStatus(422);
         $this->postJson('/api/app/register', $base + ['invite' => 'P22222222'])->assertStatus(422);
-        $this->postJson('/api/app/register', ['code' => '1111', 'code_confirmation' => '1111', 'school' => ['name' => 'E']] + $base)->assertStatus(422);
+        $this->postJson('/api/app/register', $base + ['school' => ['name' => 'E']])->assertStatus(422); // le proviseur ne crée plus son école lui-même
         $this->assertSame(1, Account::query()->count(), 'un échec ne doit laisser aucun compte');
     }
 
     public function test_a_weak_code_is_accepted(): void
     {
-        $this->postJson('/api/app/register', ['phone' => '060000009', 'name' => 'X', 'code' => '111111', 'code_confirmation' => '111111', 'school' => ['name' => 'E']])->assertCreated();
+        $this->setUpSchool();
+        $this->postJson('/api/app/register', ['phone' => '060000009', 'name' => 'X', 'code' => '1111', 'code_confirmation' => '1111', 'invite' => $this->student('a')->parent_code])->assertStatus(422);
+        $this->postJson('/api/app/register', ['phone' => '060000009', 'name' => 'X', 'code' => '111111', 'code_confirmation' => '111111', 'invite' => $this->student('a')->parent_code])->assertCreated();
         $token = $this->postJson('/api/app/login', ['phone' => '060000009', 'code' => '111111'])->assertOk()->json('token');
         $this->api($token, 'POST', '/code', ['current' => '111111', 'code' => '123456', 'code_confirmation' => '123456'])->assertOk();
     }
@@ -430,6 +442,176 @@ class CartableTest extends TestCase
         $this->get("/gestion/ecoles/{$free->id}/eleves")->assertNotFound();
     }
 
+    public function test_the_console_gives_a_teacher_his_subjects_classes_and_code(): void
+    {
+        $prof = $this->setUpSchool();
+        $url = "/gestion/ecoles/{$this->school->id}/codes";
+        $this->get($url)->assertRedirect('/gestion/connexion');
+        $this->post($url, ['name' => 'Intrus', 'subjects' => ['ma'], 'classes' => ['ma' => ['k5']]])->assertRedirect('/gestion/connexion');
+        $this->actingAs(User::factory()->create());
+        $this->get($url)->assertOk()->assertSee('Générer tous les codes');
+
+        // Sans matière, sans classe, ou avec la classe d'une autre école : rien n'est créé.
+        $before = Staff::query()->count();
+        $this->post($url, ['name' => 'Mme Ada'])->assertSessionHasErrors('subjects');
+        $this->post($url, ['name' => 'Mme Ada', 'subjects' => ['ma', 'fr'], 'classes' => ['ma' => ['k5']]])->assertSessionHasErrors('classes');
+        $this->post($url, ['name' => 'Mme Ada', 'subjects' => ['ma'], 'classes' => ['ma' => ['ailleurs']]])->assertSessionHasErrors('classes.ma.0');
+        $this->assertSame($before, Staff::query()->count());
+
+        $this->post($url, ['name' => 'Mme Ada', 'phone' => '077 11 22 33', 'subjects' => ['ma', 'fr'], 'classes' => ['ma' => ['k6', 'k5'], 'fr' => ['k5']]])->assertSessionHas('ok');
+        $ada = Staff::query()->where('name', 'Mme Ada')->firstOrFail();
+        $this->assertSame(['teacher', ['ma', 'fr']], [$ada->role, $ada->subject_uids]);
+        $this->assertStringStartsWith('E', $ada->invite_code);
+        $this->get($url)->assertSee($ada->invite_code);
+
+        // Les maths de 6e changent de main sans être recréées : les notes et le coefficient restent.
+        $maths = Course::query()->where('uid', 'cma')->firstOrFail();
+        $this->assertSame([$ada->uid, 3.0], [$maths->staff_uid, $maths->coef]);
+        $this->assertSame(1, Course::query()->where('class_uid', 'k6')->where('subject_uid', 'ma')->count());
+        $this->assertSame([], $this->sync($prof)->json('rows.classes'));
+
+        $token = $this->register('060000009', 'Mme Ada', ['invite' => $ada->invite_code]);
+        $this->assertEqualsCanonicalizing(['k6', 'k5'], array_column($this->sync($token)->json('rows.classes'), 'uid'));
+
+        // Modifier ne touche pas à son accès ; la matière retirée reste dans la classe, sans enseignant.
+        $this->post($url, ['uid' => $ada->uid, 'name' => 'Mme Ada', 'subjects' => ['ma'], 'classes' => ['ma' => ['k5']]])->assertSessionHas('ok');
+        $this->assertNotNull($ada->refresh()->account_id);
+        $this->assertNotNull($ada->invite_code, 'le code reste valable après la connexion');
+        $this->assertSame([null, false], [$maths->refresh()->staff_uid, $maths->deleted]);
+
+        $this->post("$url/{$ada->uid}")->assertSessionHas('ok');
+        $this->assertNull($ada->refresh()->account_id);
+        $this->assertNotNull($ada->invite_code);
+
+        // Le proviseur reçoit aussi un nouveau code, sans perdre son école.
+        $old = $this->school->staff()->where('uid', 'owner')->value('invite_code');
+        $this->post("$url/owner")->assertSessionHas('ok');
+        $this->sync($this->boss)->assertUnauthorized();
+        $this->postJson('/api/app/enter', ['code' => $old])->assertStatus(422);
+        $this->postJson('/api/app/enter', ['code' => $this->school->staff()->where('uid', 'owner')->value('invite_code')])->assertOk()->assertJsonPath('account.spaces.0.owner', true);
+    }
+
+    public function test_the_console_prepares_the_codes_of_the_whole_school_at_once(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        Student::query()->whereIn('uid', ['a', 'z'])->update(['parent_key' => '77123456', 'parent_phone' => '077 12 34 56', 'parent_name' => 'Papa Abessole']);
+        $url = "/gestion/ecoles/{$this->school->id}/codes";
+
+        $this->get($url)->assertOk()->assertDontSee('Papa Abessole');
+        $this->get("$url?classe=k6")->assertOk()->assertSee('Abessole')->assertDontSee('Zue');
+
+        Student::query()->where('uid', 'b')->update(['parent_code' => null, 'student_code' => null]);
+        [$parent, $pupil] = [$this->student('a')->parent_code, $this->student('a')->student_code];
+        $this->post("$url/generer")->assertSessionHas('ok');
+        $this->post("$url/generer")->assertSessionHas('ok');
+        $this->assertSame([$parent, $pupil], [$this->student('a')->parent_code, $this->student('a')->student_code], 'un code remis ne change pas');
+        $page = $this->get("$url?classe=toutes")->assertOk()->assertSee('Biyoghe')->assertSee('Zue')->assertSee($this->student('b')->student_code)->assertSee($this->student('b')->parent_code)
+            ->assertSee(Staff::query()->where('uid', 't1')->value('invite_code'))->assertDontSee('À générer');
+        $this->assertSame(2, substr_count($page->getContent(), $parent), 'un seul code pour les deux enfants du même parent');
+
+        $free = School::query()->create(['name' => 'Lycée libre', 'year' => $this->school->year, 'city' => 'Oyem', 'trial_started_at' => now()]);
+        $this->get("/gestion/ecoles/{$free->id}/codes")->assertNotFound();
+    }
+
+    /** @param  array<string, array{0: int, 1: array<string, mixed>}>  $answers */
+    private function brevo(array $answers = []): void
+    {
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
+        $id = 0;
+        Http::fake(function (Request $r) use ($answers, &$id) {
+            foreach ($answers as $part => [$status, $body]) {
+                if (str_contains($r->url().$r->body(), $part)) {
+                    return Http::response($body, $status);
+                }
+            }
+
+            return Http::response(['messageId' => str_contains($r->url(), 'SMS') ? 1000 + ++$id : '<m'.++$id.'@brevo>'], 201);
+        });
+    }
+
+    public function test_the_console_sends_the_codes_and_reports_who_did_not_get_them(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        Student::query()->whereIn('uid', ['a', 'z'])->update(['parent_key' => '77123456', 'parent_phone' => '077 12 34 56', 'parent_name' => 'Papa Abessole', 'parent_email' => 'papa@example.test']);
+        Student::query()->where('uid', 'b')->update(['parent_key' => '66000000', 'parent_phone' => '066 00 00 00']);
+        $url = "/gestion/ecoles/{$this->school->id}";
+        $family = fn (string $uid) => CodeDeliveryService::familyKey($this->student($uid));
+        $state = fn (string $key) => app(CodeDeliveryService::class)->people($this->school)[$key]['state'];
+        $keys = ['keys' => [$family('a'), $family('b'), $family('c')]];
+
+        $this->brevo();
+        $this->postJson("$url/envoi", $keys)->assertUnprocessable();
+        $this->get("$url/codes")->assertOk()->assertSee('pas encore activé')->assertSee('sans téléphone ni e-mail');
+        $this->post('/gestion/reglages/envoi', ['key' => 'cle-secrete', 'sender' => 'Cartable241', 'mail_from' => 'admin@example.test'])->assertSessionHas('ok');
+        $this->assertStringNotContainsString('cle-secrete', (string) DB::table('parametres')->where('key', 'brevo_key')->value('value'));
+        $this->get('/gestion/reglages')->assertOk()->assertDontSee('cle-secrete');
+
+        $this->brevo(['24166000000' => [400, ['code' => 'invalid_parameter', 'message' => 'Invalid telephone number']]]);
+        $this->postJson("$url/envoi", $keys)->assertOk()->assertJsonPath('count', 2);
+        Http::assertSentCount(3); // SMS et e-mail au premier parent, SMS au second, rien pour l'élève sans contact
+        Http::assertSent(fn (Request $r) => $r['recipient'] ?? null === '24177123456' && str_contains($r['content'], $this->student('a')->parent_code) && str_contains($r['content'], $this->student('a')->student_code) && str_contains($r['content'], $this->student('z')->student_code));
+        $this->assertSame(['waiting', 'failed', 'missing'], [$state($family('a')), $state($family('b')), $state($family('c'))]);
+
+        $this->brevo();
+        $this->postJson("$url/envoi", ['keys' => [$family('a')]])->assertOk()->assertJsonPath('count', 0);
+        Http::assertNothingSent();
+
+        $this->brevo(['transactionalSMS/statistics' => [200, ['events' => [['event' => 'delivered', 'messageId' => '1'], ['event' => 'hardBounces', 'messageId' => '1001']]]], 'smtp/statistics' => [200, []]]);
+        $this->postJson("$url/envoi/suivi", $keys)->assertOk()->assertJsonPath('count', 1);
+        $this->assertSame('waiting', $state($family('a')), 'l\'e-mail peut encore arriver');
+        $this->travel(25)->hours();
+        $this->assertSame('failed', $state($family('a')), 'sans confirmation, on le signale');
+        $this->get("$url/codes")->assertOk()->assertSee('Aucune confirmation')->assertSee('Refusé par Brevo');
+        $this->brevo(['smtp/statistics' => [200, ['events' => [['event' => 'delivered', 'messageId' => '<m2@brevo>']]]], 'transactionalSMS/statistics' => [200, []]]);
+        $this->postJson("$url/envoi/suivi", $keys)->assertOk();
+        $this->assertSame('received', $state($family('a')));
+
+        $this->student('a')->forceFill(['student_code' => 'SNOUVEAU2'])->save();
+        $this->assertSame('todo', $state($family('a')), 'un nouveau code repart');
+        $this->brevo(['transactionalSMS/send' => [402, ['code' => 'not_enough_credits']]]);
+        $this->postJson("$url/envoi", ['keys' => [$family('b')]])->assertUnprocessable()->assertJsonPath('message', 'Il n\'y a plus assez de crédits sur le compte Brevo.');
+    }
+
+    public function test_the_console_completes_a_missing_contact(): void
+    {
+        $this->setUpSchool();
+        $this->actingAs(User::factory()->create());
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'class_uid' => 'k6', 'last_name' => 'Abessole', 'parent_name' => 'Papa', 'parent_phone' => '077123456', 'parent_email' => 'PAPA@example.test']]])->assertOk();
+        $this->assertSame('papa@example.test', $this->student('a')->parent_email);
+        $url = "/gestion/ecoles/{$this->school->id}/envoi/contact";
+        $key = CodeDeliveryService::familyKey($this->student('b'));
+
+        $this->post($url, ['key' => $key])->assertSessionHasErrors('phone');
+        $this->post($url, ['key' => $key, 'phone' => '1234'])->assertSessionHasErrors('phone');
+        $this->post($url, ['key' => $key, 'phone' => '+241 77 12 34 56'])->assertSessionHas('ok');
+        $b = $this->student('b');
+        $this->assertSame(['77123456', 'Papa', 'papa@example.test'], [$b->parent_key, $b->parent_name, $b->parent_email], 'le même parent');
+        $this->assertContains('b', array_column($this->sync($this->boss)->json('rows.students'), 'uid'));
+        $this->post($url, ['key' => 'p.t1', 'phone' => '066112233', 'email' => 'prof@example.test'])->assertSessionHas('ok');
+        $this->assertSame('prof@example.test', Staff::query()->where('uid', 't1')->value('email'));
+
+        // Un téléphone resté sur l'ancienne version donne un autre parent : l'adresse du premier ne doit pas recevoir ses codes.
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, ['students' => [['uid' => 'a', 'class_uid' => 'k6', 'last_name' => 'Abessole', 'parent_name' => 'Autre', 'parent_phone' => '066999999']]])->assertOk();
+        $this->assertNull($this->student('a')->parent_email);
+        $this->assertSame(['24177123456', '33612345678', null, null], array_map(CodeDeliveryService::international(...), ['00241 077 12 34 56', '+33 6 12 34 56 78', '01 23 45', null]));
+    }
+
+    public function test_the_subjects_of_a_teacher_survive_an_old_application(): void
+    {
+        $this->sync($this->boss, ['staff' => [['uid' => 't5', 'name' => 'M. Koumba', 'subject_uids' => ['ma', 'ma', ['x'], 'fr']]]])->assertJsonPath('rejected', []);
+        $teacher = Staff::query()->where('uid', 't5')->firstOrFail();
+        $this->assertSame(['ma', 'fr'], $teacher->subject_uids);
+
+        $this->travel(1)->minutes();
+        $rows = $this->sync($this->boss, ['staff' => [['uid' => 't5', 'name' => 'M. Koumba Paul']]])->json('rows.staff');
+        $this->assertSame(['M. Koumba Paul', ['ma', 'fr']], [$teacher->refresh()->name, $teacher->subject_uids]);
+        $this->assertSame(['ma', 'fr'], collect($rows)->firstWhere('uid', 't5')['subject_uids']);
+    }
+
     public function test_the_demo_school_builds(): void
     {
         $this->artisan('cartable:demo')->assertSuccessful();
@@ -477,10 +659,10 @@ class CartableTest extends TestCase
         $this->assertSame(1, $entry->staff()->count());
 
         // Une école déjà ouverte ne se reprend pas et ne se crée pas en double.
-        $other = ['phone' => '060000078', 'name' => 'Autre', 'code' => '241241', 'code_confirmation' => '241241'];
-        $this->postJson('/api/app/register', $other + ['school' => ['name' => 'Lycée National Léon Mba', 'city' => 'Libreville']])->assertStatus(422);
-        $this->postJson('/api/app/register', $other + ['school' => ['id' => $entry->id]])->assertStatus(422);
-        $this->assertFalse(Account::query()->where('phone', '060000078')->exists());
+        $head = ['head' => 'Autre', 'phone' => '060000078'];
+        $this->post('/gestion/ecoles', $head + ['name' => 'Lycée National Léon Mba', 'city_id' => $entry->city_id])->assertSessionHas('error');
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", $head)->assertSessionHas('error');
+        $this->assertSame('Proviseur', $entry->refresh()->head);
         $this->assertSame($count, School::query()->count());
     }
 
@@ -502,12 +684,115 @@ class CartableTest extends TestCase
         $this->assertSame($pick['name'], $this->api($token, 'GET', '/me')->json('account.spaces.0.school.name'));
         $this->assertTrue($list()->firstWhere('id', $pick['id'])['taken']);
 
-        // Absente de la liste : elle est créée, puis apparaît comme prise.
-        $this->api($token, 'POST', '/schools', ['name' => 'École Toute Neuve', 'city_id' => $city->id])->assertOk();
+    }
+
+    public function test_the_code_alone_opens_what_it_belongs_to(): void
+    {
+        $prof = $this->setUpSchool();
+        $code = Staff::query()->where('uid', 't1')->value('invite_code');
+        $this->postJson('/api/app/invite', ['invite' => $code])->assertOk()->assertJson(['type' => 'staff', 'name' => 'M. Prof', 'teaches' => [['subject' => 'Maths', 'classes' => ['6e']]]]);
+        $this->postJson('/api/app/enter', ['code' => 'E22222222'])->assertStatus(422);
+        $this->postJson('/api/app/enter', ['code' => $this->school->classes()->where('uid', 'k6')->value('grades_code')])->assertStatus(422);
+
+        // L'enseignant retrouve son compte sur un second téléphone, mais ce code n'ouvre pas ses autres espaces.
+        $this->api($prof, 'POST', '/join', ['invite' => $this->student('z')->parent_code])->assertOk();
+        $entered = $this->postJson('/api/app/enter', ['code' => strtolower($code)])->assertOk()->assertJsonCount(1, 'account.spaces')->assertJsonPath('account.spaces.0.role', 'teacher');
+        $second = $entered->json('token');
+        $this->assertSame(['k6'], array_column($this->sync($second)->assertOk()->json('rows.classes'), 'uid'));
+        $this->api($second, 'GET', '/family')->assertJsonCount(0, 'children');
+        $this->api($prof, 'GET', '/family')->assertJsonCount(1, 'children');
+        $this->api($second, 'POST', '/join', ['invite' => $this->student('z')->parent_code])->assertOk();
+        $this->api($second, 'GET', '/family')->assertJsonCount(1, 'children');
+
+        // L'élève et ses deux parents : chaque téléphone a son propre compte.
+        [$parent, $pupil] = [$this->student('a')->parent_code, $this->student('a')->student_code];
+        [$mum, $dad] = array_map(fn () => $this->postJson('/api/app/enter', ['code' => $parent])->assertOk()->assertJsonPath('account.phone', null)->json('token'), [1, 2]);
+        $child = $this->postJson('/api/app/enter', ['code' => $pupil])->assertOk()->assertJsonPath('account.spaces.0.role', 'student')->json('token');
+        $this->api($mum, 'POST', '/join', ['invite' => $this->student('b')->parent_code])->assertOk();
+        $this->api($mum, 'GET', '/family')->assertJsonCount(2, 'children');
+        $this->api($dad, 'GET', '/family')->assertJsonCount(1, 'children');
+        $this->api($child, 'GET', '/family')->assertJsonCount(1, 'children')->assertJsonPath('children.0.relation', 'student');
+        $this->sync($child)->assertForbidden();
+
+        // Se déconnecter ne laisse pas de compte vide ; supprimer demande le code.
+        $before = Account::query()->count();
+        $this->api($dad, 'POST', '/logout')->assertOk();
+        $this->assertSame([$before - 1, 1], [Account::query()->count(), $this->student('a')->parents]);
+        $this->api($mum, 'POST', '/account/delete', ['code' => $this->student('z')->parent_code])->assertStatus(422);
+        $this->api($mum, 'POST', '/account/delete', ['code' => $parent])->assertOk();
+        $this->assertSame(0, $this->student('a')->parents);
+    }
+
+    public function test_the_phones_of_a_family_do_not_pile_up(): void
+    {
+        $this->setUpSchool();
+        $code = $this->student('a')->parent_code;
+        $first = $this->postJson('/api/app/enter', ['code' => $code])->assertOk()->json('token');
+        for ($i = 0; $i < AccountService::MAX_PARENTS; $i++) {
+            $last = $this->postJson('/api/app/enter', ['code' => $code])->assertOk()->json('token');
+        }
+        $this->assertSame(AccountService::MAX_PARENTS, $this->student('a')->parents);
+        $this->api($first, 'GET', '/family')->assertUnauthorized();
+        $this->api($last, 'GET', '/family')->assertJsonCount(1, 'children');
+    }
+
+    public function test_classes_and_grades_keep_their_history(): void
+    {
+        $prof = $this->setUpSchool();
+        $year = $this->school->year;
+        $this->assertSame([[$year, '6e']], array_map(fn ($r) => [$r['year'], $r['class']], $this->student('a')->class_history));
+
+        // Un vrai changement ajoute une classe ; une erreur corrigée le jour même la remplace.
+        $row = fn (string $class) => ['students' => [['uid' => 'a', 'class_uid' => $class, 'last_name' => 'Abessole']]];
+        $this->travel(5)->days();
+        $this->sync($this->boss, $row('k5'))->assertJsonPath('rejected', []);
+        $this->assertSame(['6e', '5e'], array_column($this->student('a')->class_history, 'class'));
+        $this->travel(1)->minutes();
+        $this->sync($this->boss, $row('k6'))->assertJsonPath('rejected', []);
+        $this->assertSame(['6e'], array_column($this->student('a')->class_history, 'class'));
+
+        $this->sync($prof, $this->eval('h1', 'cma', ['a' => 8]))->assertJsonPath('rejected', []);
+        $this->travel(5)->minutes();
+        $this->sync($prof, $this->eval('h1', 'cma', ['a' => 12]))->assertJsonPath('rejected', []);
+        $this->travel(5)->minutes();
+        $this->sync($prof, $this->eval('h1', 'cma', ['a' => 12]))->assertJsonPath('rejected', []);
+        $grade = collect($this->sync($prof)->json('rows.grades'))->firstWhere('uid', 'h1.a');
+        $this->assertSame([[8, 'M. Prof']], array_map(fn ($h) => [(int) $h['value'], $h['by']], $grade['history']));
+    }
+
+    public function test_the_console_creates_the_head_who_only_enters_a_code(): void
+    {
+        $this->seed();
+        $city = City::query()->where('name', 'Port-Gentil')->firstOrFail();
+        $entry = School::query()->where('city_id', $city->id)->firstOrFail();
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'X', 'phone' => '060000077'])->assertRedirect('/gestion/connexion');
+        $this->actingAs(User::factory()->create());
+
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'M. Obiang'])->assertSessionHasErrors('phone');
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'M. Obiang', 'phone' => '12'])->assertSessionHas('error');
+        $this->assertTrue($entry->refresh()->inDirectory());
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'M. Obiang', 'phone' => '060000070'])->assertSessionHas('ok');
+        $code = $entry->staff()->value('invite_code');
+        $this->get("/gestion/ecoles/{$entry->id}")->assertOk()->assertSee($code);
+        $this->get("/gestion/ecoles/{$entry->id}/codes")->assertOk();
+
+        // Numéro corrigé avant sa connexion : même code.
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'M. Obiang', 'phone' => '+241 60 00 00 77'])->assertSessionHas('ok');
+        $this->assertSame([$code], $entry->staff()->pluck('invite_code')->all());
+
+        $this->travel(200)->days(); // l'essai part de sa première connexion
+        $this->postJson('/api/app/invite', ['invite' => $code])->assertOk()->assertJson(['type' => 'staff', 'role' => 'direction', 'name' => 'M. Obiang', 'phone' => '060000077', 'school' => $entry->name]);
+        $token = $this->register('060000077', 'M. Obiang', ['invite' => $code]);
+        $this->api($token, 'GET', '/me')->assertJsonPath('account.spaces.0.role', 'direction')->assertJsonPath('account.spaces.0.owner', true)->assertJsonPath('account.spaces.0.school.status', 'essai');
+        $this->post("/gestion/ecoles/{$entry->id}/proviseur", ['head' => 'Autre', 'phone' => '060000079'])->assertSessionHas('error');
+
+        // Absente de la liste : elle est créée avec son proviseur.
+        $count = School::query()->count();
+        $this->get('/gestion/ecoles/nouvelle')->assertOk();
+        $this->post('/gestion/ecoles', ['name' => 'École Toute Neuve', 'city_id' => $city->id, 'head' => 'Mme Neuve', 'phone' => '060000078'])->assertSessionHas('ok');
         $this->assertSame($count + 1, School::query()->count());
-        $this->assertTrue($list()->firstWhere('name', 'École Toute Neuve')['taken']);
-        $this->api($token, 'POST', '/schools', ['id' => $pick['id']])->assertStatus(422);
-        $this->api($token, 'POST', '/schools', [])->assertStatus(422);
+        $this->assertTrue(collect($this->getJson('/api/app/places/schools')->json('schools'))->firstWhere('name', 'École Toute Neuve')['taken']);
+        $this->api($token, 'POST', '/schools', ['name' => 'Autre École'])->assertNotFound();
     }
 
     public function test_provinces_and_cities_feed_the_school_form(): void
@@ -523,7 +808,6 @@ class CartableTest extends TestCase
 
         $token = $this->register('060000080', 'Chef', ['school' => ['name' => 'Well École', 'city_id' => $city['id']]]);
         $this->api($token, 'GET', '/me')->assertJsonPath('account.spaces.0.school.city', $city['name'])->assertJsonPath('account.spaces.0.school.province', 'Nyanga');
-        $this->postJson('/api/app/register', ['phone' => '060000081', 'name' => 'X', 'code' => '241241', 'code_confirmation' => '241241', 'school' => ['name' => 'Y', 'city_id' => 99999]])->assertStatus(422);
 
         // Réglages de l'école : liste, puis ancienne application qui n'envoie que le nom.
         $settings = ['name' => 'École Test', 'year' => '2026-2027', 'terms' => 3];
@@ -676,6 +960,8 @@ class CartableTest extends TestCase
         $this->assertSame(['k5', 'k6', null], [$this->student('a')->class_uid, $this->student('b')->class_uid, $this->student('c')->class_uid]);
         $child = $this->api($parent, 'GET', '/family')->json('children.0');
         $this->assertSame([$year], array_column($child['reports'], 'year'), 'l\'ancien bulletin reste lisible');
+        $this->assertSame([[$year, '6e'], [$n.'-'.($n + 1), '5e']], array_map(fn ($r) => [$r['year'], $r['class']], $child['history']));
+        $this->assertSame([$year, $n.'-'.($n + 1)], array_column($this->student('b')->class_history, 'year'), 'un redoublant a deux années');
         $this->assertSame([], $child['evaluations']);
         $this->assertEqualsCanonicalizing([30000, 50000], array_column($child['fees']['lines'], 'amount'), 'le reste dû suit l\'élève');
         $rows = $this->sync($this->boss)->json('rows');
@@ -720,7 +1006,7 @@ class CartableTest extends TestCase
         $res = $read($parent, 0)->assertJsonCount(1, 'alerts')->assertJsonPath('alerts.0.title', 'Absence signalée');
         $this->assertStringContainsString('Abessole (6e)', $res->json('alerts.0.body'));
         $this->assertStringContainsString('matin', $res->json('alerts.0.body'));
-        $this->assertSame([], $read($pupil, 0)->json('alerts'));
+        $read($pupil, 0)->assertJsonCount(1, 'alerts'); // l'élève sait aussi ce qui le concerne
         $this->assertSame([], $read($other, 0)->json('alerts'));
 
         // Même absence renvoyée : pas de doublon. Changée ou retirée ensuite : correction.
@@ -743,6 +1029,79 @@ class CartableTest extends TestCase
         $this->api($parent, 'GET', '/alerts')->assertExactJson(['alerts' => [], 'last' => $last]);
 
         $this->flushHeaders()->getJson('/api/app/alerts')->assertUnauthorized();
+    }
+
+    public function test_each_person_is_notified_of_what_concerns_them(): void
+    {
+        $this->travelTo(now()->setTime(9, 0));
+        $prof = $this->setUpSchool();
+        $this->sync($this->boss, ['staff' => [['uid' => 't2', 'name' => 'Mme Autre'], ['uid' => 'ce', 'name' => 'M. Censeur', 'role' => 'censeur']], 'courses' => [['uid' => 'c5', 'class_uid' => 'k5', 'subject_uid' => 'ma', 'staff_uid' => 't2', 'coef' => 1]]]);
+        $colleague = $this->register('060000012', 'Mme Autre', ['invite' => Staff::query()->where('uid', 't2')->value('invite_code')]);
+        $censeur = $this->register('060000013', 'M. Censeur', ['invite' => Staff::query()->where('uid', 'ce')->value('invite_code')]);
+        $parent = $this->register('060000003', 'Parent', ['invite' => $this->student('a')->parent_code]);
+        $pupil = $this->register('060000004', 'Élève', ['invite' => $this->student('a')->student_code]);
+        $other = $this->register('060000005', 'Autre', ['invite' => $this->student('z')->parent_code]);
+        $titles = fn (string $who) => array_column($this->api($who, 'GET', '/notifications')->assertOk()->json('notifications'), 'title');
+        $day = now()->format('Y-m-d');
+        $later = fn (int $s) => now()->getTimestampMs() + $s;
+
+        // Notes : la famille de l'élève et la direction, pas l'auteur ni les autres familles.
+        $this->sync($prof, $this->eval('v1', 'cma', ['a' => 14.5, 'b' => 8]))->assertJsonPath('rejected', []);
+        $this->assertSame(['Nouvelle note : Maths'], $titles($parent));
+        $this->assertSame(['Nouvelle note : Maths'], $titles($pupil));
+        $this->assertStringContainsString('Abessole (6e) : Devoir, 14,5/20', $this->api($parent, 'GET', '/notifications')->json('notifications.0.body'));
+        $this->assertSame(['Notes en 6e : Maths'], $titles($this->boss));
+        $this->assertStringContainsString('2 élèves', $this->api($this->boss, 'GET', '/notifications')->json('notifications.0.body'));
+        $this->assertSame([[], [], [], []], array_map($titles, [$prof, $colleague, $censeur, $other]));
+
+        // Renvoyée sans changement : rien. Corrigée : un seul avis, à jour.
+        $grade = ['uid' => 'v1.a', 'eval_uid' => 'v1', 'student_uid' => 'a', 'absent' => false];
+        $id = $this->api($parent, 'GET', '/notifications')->json('notifications.0.id');
+        $this->sync($prof, ['grades' => [$grade + ['value' => 14.5, 'updatedAt' => $later(1)]]]);
+        $this->assertSame($id, $this->api($parent, 'GET', '/notifications')->json('notifications.0.id'));
+        $this->sync($prof, ['grades' => [$grade + ['value' => 15, 'updatedAt' => $later(2)]]]);
+        $this->assertSame(['Note modifiée : Maths'], $titles($parent));
+
+        // Appel : un résumé pour la direction.
+        $row = fn (string $s, string $kind) => ['uid' => "$day.M.$s", 'student_uid' => $s, 'class_uid' => 'k6', 'day' => $day, 'slot' => 'M', 'kind' => $kind];
+        $this->sync($prof, ['absences' => [$row('a', 'absence'), $row('b', 'absence'), $row('c', 'retard')]])->assertJsonPath('rejected', []);
+        $roll = $this->api($this->boss, 'GET', '/notifications')->assertJsonPath('notifications.0.title', 'Appel en 6e')->assertJsonPath('notifications.0.space', 's'.$this->school->id)->assertJsonPath('notifications.0.class', 'k6');
+        $this->assertStringContainsString('M. Prof : 2 absents, 1 retard.', $roll->json('notifications.0.body'));
+        $this->assertSame('Absence signalée', $titles($parent)[0]);
+
+        // Motif du parent : la direction, sans le texte.
+        $child = $this->api($parent, 'GET', '/family')->json('children.0');
+        $this->api($parent, 'POST', "/family/{$child['id']}/absences/{$child['absences'][0]['id']}", ['reason' => 'paludisme'])->assertOk();
+        $this->assertStringNotContainsString('paludisme', $this->api($this->boss, 'GET', '/notifications')->assertJsonPath('notifications.0.kind', 'motif')->content());
+
+        // Devoir d'une classe, puis message au personnel ; supprimé, il disparaît.
+        $this->sync($prof, ['notices' => [['uid' => 'n1', 'kind' => 'devoir', 'audience' => 'class', 'class_uid' => 'k6', 'title' => 'Page 12']]]);
+        $this->assertSame('Devoir : 6e', $titles($parent)[0]);
+        $this->assertSame([], $titles($other));
+        $this->sync($this->boss, ['notices' => [['uid' => 'n2', 'kind' => 'info', 'audience' => 'staff', 'title' => 'Réunion']]]);
+        $this->assertSame([['Message de l\'école'], ['Message de l\'école'], ['Message de l\'école'], []], array_map($titles, [$prof, $colleague, $censeur, $other]));
+        $this->sync($this->boss, ['notices' => [['uid' => 'n2', 'kind' => 'info', 'audience' => 'staff', 'title' => 'Réunion', 'deleted' => true, 'updatedAt' => $later(5)]]]);
+        $this->assertSame([], $titles($colleague));
+
+        // Inscriptions : regroupées par classe, pour ses enseignants, le censeur et la direction.
+        foreach (['Ondo' => 'einscrite1', 'Zang' => 'einscrite2'] as $name => $uid) {
+            $this->post("/api/app/places/schools/{$this->school->id}/students", ['uid' => $uid, 'class' => 'k6', 'last_name' => $name, 'first_name' => 'Marie', 'photo' => UploadedFile::fake()->image('moi.jpg', 200, 200)], ['Accept' => 'application/json'])->assertSuccessful();
+        }
+        foreach ([$this->boss, $censeur, $prof] as $who) {
+            $this->assertSame('2 inscriptions en 6e', $titles($who)[0]);
+        }
+        $this->assertSame([], $titles($colleague));
+
+        // Paiement : le parent, pas l'élève. Bulletin : les deux.
+        $this->sync($this->boss, ['payments' => [['uid' => 'p1', 'student_uid' => 'a', 'amount' => 50000, 'paid_on' => $day, 'method' => 'especes', 'number' => 'R1']]])->assertJsonPath('rejected', []);
+        $this->assertSame('Paiement reçu', $titles($parent)[0]);
+        $this->assertNotContains('Paiement reçu', $titles($pupil));
+        $this->api($this->boss, 'POST', "/schools/{$this->school->id}/reports", ['class' => 'k6', 'term' => 1, 'action' => 'publish'])->assertOk();
+        $this->assertSame(['Bulletin disponible', 'Bulletin disponible'], [$titles($parent)[0], $titles($pupil)[0]]);
+
+        // Un enseignant retiré de l'école ne lit plus rien.
+        $this->sync($this->boss, ['staff' => [['uid' => 't1', 'name' => 'M. Prof', 'deleted' => true, 'updatedAt' => $later(9)]]]);
+        $this->assertSame([], $titles($prof));
     }
 
     public function test_homework_photos_follow_their_message(): void

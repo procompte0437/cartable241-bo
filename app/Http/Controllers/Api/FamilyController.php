@@ -30,7 +30,13 @@ class FamilyController extends Controller
         return response()->json(['children' => $this->family->snapshot($account), 'account' => $this->accounts->payload($account)]);
     }
 
-    /** Absences à annoncer sur le téléphone, même quand l'application est fermée. */
+    /** Liste des notifications, gardée par l'application pour être relue hors ligne. */
+    public function notifications(Request $request, AlertService $alerts): JsonResponse
+    {
+        return response()->json(['notifications' => $alerts->recent($this->account($request))]);
+    }
+
+    /** Nouveautés à annoncer sur le téléphone, même quand l'application est fermée. */
     public function alerts(Request $request, AlertService $alerts): JsonResponse
     {
         $data = $request->validate(['after' => ['nullable', 'integer', 'min:0']]);
@@ -50,6 +56,7 @@ class FamilyController extends Controller
             $row = Absence::query()->where('school_id', $school->id)->where('student_uid', $link->student->uid)->where('deleted', false)->findOrFail($absence);
             $row->forceFill(['parent_reason' => trim($data['reason']), 'rev' => ++$school->rev])->save();
             $school->save();
+            app(AlertService::class)->reasonGiven($school, $row, $link->student);
         });
 
         return $this->show($request);

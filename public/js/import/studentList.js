@@ -4,10 +4,10 @@ import { phoneKey } from './phone.js'
 
 export const COLUMNS = [
   ['last_name', 'Nom'], ['first_name', 'Prénom'], ['class', 'Classe'], ['sex', 'Sexe'], ['birth_date', 'Date de naissance'], ['birth_place', 'Lieu de naissance'],
-  ['matricule', 'Matricule'], ['parent_phone', 'Téléphone du parent'], ['parent_name', 'Nom du parent'],
+  ['matricule', 'Matricule'], ['parent_phone', 'Téléphone du parent'], ['parent_name', 'Nom du parent'], ['parent_email', 'E-mail du parent'],
 ]
-const MAX = { last_name: 60, first_name: 60, class: 40, birth_place: 60, matricule: 30, parent_phone: 30, parent_name: 60 }
-const FILL = ['first_name', 'sex', 'birth_date', 'birth_place', 'matricule', 'parent_phone', 'parent_name']
+const MAX = { last_name: 60, first_name: 60, class: 40, birth_place: 60, matricule: 30, parent_phone: 30, parent_name: 60, parent_email: 120 }
+const FILL = ['first_name', 'sex', 'birth_date', 'birth_place', 'matricule', 'parent_phone', 'parent_name', 'parent_email']
 
 const plain = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
@@ -16,8 +16,9 @@ function fieldOf(title) {
   const t = plain(title)
   const has = (r) => r.test(t)
   if (!t) return null
+  if (has(/\b(e ?mail|mail|courriel)\b/)) return has(/\beleves?\b/) ? null : 'parent_email'
   if (has(/\b(tel|telephone|phone|contact|gsm|portable|whatsapp)\b/)) return 'parent_phone'
-  if (has(/\b(parents?|pere|mere|tuteur|tutrice|responsable)\b/)) return has(/\b(numero|num)\b/) ? 'parent_phone' : has(/\b(profession|adresse|mail|email|code)\b/) ? null : 'parent_name'
+  if (has(/\b(parents?|pere|mere|tuteur|tutrice|responsable)\b/)) return has(/\b(numero|num)\b/) ? 'parent_phone' : has(/\b(profession|adresse|code)\b/) ? null : 'parent_name'
   if (has(/\bmatricule\b/)) return 'matricule'
   if (has(/\bnaissance\b|\bnee?\b/)) return has(/\blieu\b/) && !has(/\bdate\b/) ? 'birth_place' : 'birth_date'
   if (has(/\bsexe\b|\bgenre\b/)) return 'sex'
@@ -129,6 +130,11 @@ export function readList(sheets) {
       if (!phone) warnings.push(who + 'téléphone « ' + x.parent_phone + ' » incorrect, laissé vide.')
       x.parent_phone = phone ? (/^[1-9]\d{7}$/.test(phone) ? '0' + phone : phone) : null
     }
+    if (x.parent_email) {
+      const email = x.parent_email.split(/[\s;,]+/).find((m) => /^[^@\s]+@[^@\s]+\.[^@\s.]+$/.test(m))
+      if (!email) warnings.push(who + 'e-mail « ' + x.parent_email + ' » incorrect, laissé vide.')
+      x.parent_email = email ? email.toLowerCase() : null
+    }
     const row = { line }
     for (const [k] of COLUMNS) row[k] = (x[k] && MAX[k] ? x[k].slice(0, MAX[k]).trim() : x[k]) || null
     rows.push(row)
@@ -170,9 +176,9 @@ export function planImport(rows, { classes, students }, fallback, newUid) {
       if (r.matricule) byMatricule.set(plain(r.matricule), row)
       continue
     }
-    // Le nom du parent ne complète que le même numéro : jamais le nom de l'un avec le téléphone de l'autre.
+    // Le nom et l'e-mail du parent ne complètent que le même numéro : jamais le nom de l'un avec le téléphone de l'autre.
     const conflict = old.parent_phone && x.parent_phone && phoneKey(old.parent_phone) !== phoneKey(x.parent_phone)
-    const missing = FILL.filter((k) => !old[k] && x[k] && !(k === 'parent_name' && conflict))
+    const missing = FILL.filter((k) => !old[k] && x[k] && !((k === 'parent_name' || k === 'parent_email') && conflict))
     if (added.has(old.uid)) { for (const k of missing) old[k] = x[k]; same.add(line); continue }
     if (!missing.length) { same.add(line); continue }
     completed.set(old.uid, { ...(completed.get(old.uid) || old), ...Object.fromEntries(missing.map((k) => [k, x[k]])) })

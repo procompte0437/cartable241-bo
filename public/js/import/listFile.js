@@ -3,12 +3,12 @@
 import { COLUMNS, readText } from './studentList.js'
 import { readSheets, writeSheets } from './xlsx.js'
 
-const EXAMPLE = [['Mba', 'Aïcha', '6e A', 'F', '12/03/2014', 'Libreville', '26-001', '077 12 34 56', 'Mme Mba'], ['Mba', 'Junior', '4e B', 'M', '05/11/2012', 'Oyem', '26-002', '077 12 34 56', 'Mme Mba'], ['Ondo', 'Paul', '6e A', 'M', '', '', '', '', '']]
+const EXAMPLE = [['Mba', 'Aïcha', '6e A', 'F', '12/03/2014', 'Libreville', '26-001', '077 12 34 56', 'Mme Mba', 'mme.mba@exemple.com'], ['Mba', 'Junior', '4e B', 'M', '05/11/2012', 'Oyem', '26-002', '077 12 34 56', 'Mme Mba', 'mme.mba@exemple.com'], ['Ondo', 'Paul', '6e A', 'M', '', '', '', '', '', '']]
 
 /** Modèle Excel, en base64. */
 export function templateFile() {
   const titles = COLUMNS.map(([, title]) => title)
-  const widths = [20, 20, 10, 8, 18, 20, 14, 22, 22]
+  const widths = [20, 20, 10, 8, 18, 20, 14, 22, 22, 28]
   return writeSheets([{ name: 'Élèves', rows: [titles], widths }, { name: 'Exemple', rows: [titles, ...EXAMPLE], widths }])
 }
 

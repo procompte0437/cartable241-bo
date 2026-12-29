@@ -10,6 +10,7 @@ use App\Models\School;
 use App\Models\Setting;
 use App\Models\Student;
 use App\Services\AccountService;
+use App\Services\BrevoService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -207,7 +208,7 @@ class ConsoleController extends Controller
 
     public function settings(): View
     {
-        return view('gestion.reglages', ['globalDays' => School::globalTrialDays()]);
+        return view('gestion.reglages', ['globalDays' => School::globalTrialDays(), 'brevo' => app(BrevoService::class)]);
     }
 
     public function saveSettings(Request $request): RedirectResponse

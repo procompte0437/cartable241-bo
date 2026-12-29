@@ -8,6 +8,11 @@ class Staff extends SchoolRecord
 {
     protected $table = 'personnel';
 
+    protected function fieldCasts(): array
+    {
+        return ['subject_uids' => 'array'];
+    }
+
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);

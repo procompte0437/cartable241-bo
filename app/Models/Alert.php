@@ -8,7 +8,7 @@ class Alert extends Model
 {
     protected $table = 'alertes';
 
-    protected $fillable = ['account_id', 'student_id', 'absence_uid', 'kind', 'title', 'body', 'sent_at'];
+    protected $fillable = ['account_id', 'student_id', 'school_id', 'topic', 'target', 'kind', 'title', 'body', 'sent_at'];
 
     protected function casts(): array
     {

@@ -155,7 +155,12 @@ class DemoSchool
                 $this->accounts->register(['phone' => self::PHONES[$role], 'code' => self::CODE, 'name' => $name, 'invite' => $invite]);
             }
 
-            return array_map(fn ($role, $phone) => [$role, $phone, self::CODE], array_keys(self::PHONES), self::PHONES);
+            $owner = Staff::query()->where('school_id', $school->id)->where('uid', 'owner')->firstOrFail();
+
+            return [
+                ['direction', $owner->name, $owner->invite_code], ['enseignant', $teacher->name, $teacher->invite_code], ['censeur', $censeur->name, $censeur->invite_code],
+                ['parent', 'Papa Mba', $aicha->parent_code], ['élève', 'Aïcha Mba', $aicha->student_code],
+            ];
         });
     }
 }

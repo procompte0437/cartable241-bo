@@ -8,6 +8,6 @@ class Grade extends SchoolRecord
 
     protected function fieldCasts(): array
     {
-        return ['value' => 'float', 'absent' => 'boolean'];
+        return ['value' => 'float', 'absent' => 'boolean', 'history' => 'array'];
     }
 }

@@ -13,8 +13,11 @@ Route::prefix('app')->group(function () {
     Route::middleware('throttle:15,1,connexion')->group(function () {
         Route::post('/register', [AccountController::class, 'register']);
         Route::post('/login', [AccountController::class, 'login']);
-        Route::post('/invite', [AccountController::class, 'checkInvite']);
     });
+    Route::post('/invite', [AccountController::class, 'checkInvite'])->middleware('throttle:40,1,verification');
+
+    // Un code a 8 caractères au hasard ; toute une classe peut entrer par la même connexion.
+    Route::post('/enter', [AccountController::class, 'enter'])->middleware('throttle:40,1,code');
 
     Route::get('/places', PlaceController::class)->middleware('throttle:60,1,listes');
     Route::get('/places/schools', [PlaceController::class, 'schools'])->middleware('throttle:60,1,listes');
@@ -31,13 +34,13 @@ Route::prefix('app')->group(function () {
         Route::post('/logout', [AccountController::class, 'logout']);
         Route::middleware('throttle:10,1,compte')->group(function () {
             Route::post('/join', [AccountController::class, 'join']);
-            Route::post('/schools', [AccountController::class, 'createSchool']);
             Route::post('/code', [AccountController::class, 'changeCode']);
             Route::post('/account/delete', [AccountController::class, 'destroy']);
         });
 
         // Relevé en arrière-plan par le téléphone des parents.
         Route::get('/alerts', [FamilyController::class, 'alerts']);
+        Route::get('/notifications', [FamilyController::class, 'notifications']);
 
         // Parents et élèves.
         Route::prefix('family')->group(function () {

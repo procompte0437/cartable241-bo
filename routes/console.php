@@ -23,5 +23,5 @@ Artisan::command('cartable:demo', function (DemoSchool $demo) {
 
         return 1;
     }
-    $this->table(['Profil', 'Téléphone', 'Code'], $demo->create());
+    $this->table(['Profil', 'Nom', 'Code à entrer'], $demo->create());
 })->purpose('Créer une école de démonstration (développement)');

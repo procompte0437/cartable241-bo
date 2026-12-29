@@ -23,7 +23,7 @@
     @if ($list->isEmpty())<div class="empty">{{ $none }}</div>@else
     <table><tbody>
       @foreach ($list as $school)
-      <tr><td>@include('gestion._ecole')</td><td>@include('gestion._statut')</td><td class="num hide-sm">@include('gestion._fin')</td></tr>
+      <tr class="link"><td>@include('gestion._ecole')</td><td>@include('gestion._statut')</td><td class="num hide-sm">@include('gestion._fin')</td></tr>
       @endforeach
     </tbody></table>
     @endif

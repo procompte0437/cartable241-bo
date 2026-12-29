@@ -12,7 +12,7 @@ body{margin:0;min-height:100vh;display:grid;grid-template-columns:1.1fr 1fr;font
 .art{position:relative;overflow:hidden;background:radial-gradient(600px 400px at 85% 10%,rgba(233,185,44,.45),transparent 60%),radial-gradient(500px 500px at 0% 100%,rgba(201,151,26,.25),transparent 60%),linear-gradient(160deg,#17355E,#0A1A31);color:#fff;padding:48px;display:flex;flex-direction:column;justify-content:space-between}
 .art:after{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.07) 1px,transparent 1px);background-size:22px 22px;pointer-events:none}
 .brand{display:flex;align-items:center;gap:12px;position:relative;z-index:1}
-.logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#F6D46A,#C9971A);display:grid;place-items:center;color:#0E2340;font-weight:800;font-size:21px;box-shadow:0 10px 30px -8px rgba(233,185,44,.8)}
+.logo{width:44px;height:44px;border-radius:13px;object-fit:cover;box-shadow:0 10px 30px -8px rgba(0,0,0,.5)}
 .brand b{font-family:Fraunces,Georgia,serif;font-size:21px}
 .pitch{position:relative;z-index:1;max-width:460px}
 .pitch h2{font-family:Fraunces,Georgia,serif;font-size:42px;line-height:1.08;margin:0 0 16px;font-weight:700}
@@ -37,7 +37,7 @@ button:active{transform:translateY(1px)}
 </head>
 <body>
 <section class="art">
-  <div class="brand"><span class="logo">C</span><b>Cartable241</b></div>
+  <div class="brand"><img class="logo" src="{{ asset('icon192.png') }}" alt=""><b>Cartable241</b></div>
   <div class="pitch">
     <h2>Toute la vie scolaire, <em>dans un téléphone</em>.</h2>
     <p>Suivez les écoles, leurs abonnements et les comptes. Les notes, absences et bulletins sont sauvegardés en ligne.</p>

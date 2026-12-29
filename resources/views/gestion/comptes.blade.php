@@ -7,7 +7,7 @@
   @if ($accounts->isEmpty())<div class="empty">Aucun compte ne correspond.</div>@else
   <table><thead><tr><th>Compte</th><th>Rattachements</th><th class="hide-sm">Dernière synchro</th></tr></thead><tbody>
   @foreach ($accounts as $account)
-    <tr><td><a href="{{ route('gestion.compte', $account) }}" style="text-decoration:none"><b>{{ $account->name }}</b></a><div class="mut sm">{{ $account->phone }}{{ $account->blocked ? ' · suspendu' : '' }}</div></td>
+    <tr class="link"><td><a href="{{ route('gestion.compte', $account) }}" style="text-decoration:none"><b>{{ $account->name }}</b></a><div class="mut sm">{{ $account->phone ?? 'Connexion par code' }}{{ $account->blocked ? ' · suspendu' : '' }}</div></td>
     <td class="sm">{{ $account->staff_count }} école(s) · {{ $account->links_count }} élève(s)</td><td class="hide-sm mut sm">{{ $account->last_sync_at?->diffForHumans() ?? 'jamais' }}</td></tr>
   @endforeach
   </tbody></table>@endif

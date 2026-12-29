@@ -16,9 +16,9 @@ class StudentImportService
 {
     public const MAX_ROWS = 5000;
 
-    private const TEXTS = ['last_name' => 60, 'first_name' => 60, 'class' => 40, 'birth_place' => 60, 'matricule' => 30, 'parent_phone' => 30, 'parent_name' => 60];
+    private const TEXTS = ['last_name' => 60, 'first_name' => 60, 'class' => 40, 'birth_place' => 60, 'matricule' => 30, 'parent_phone' => 30, 'parent_name' => 60, 'parent_email' => 120];
 
-    private const FILL = ['first_name', 'sex', 'birth_date', 'birth_place', 'matricule', 'parent_phone', 'parent_name'];
+    private const FILL = ['first_name', 'sex', 'birth_date', 'birth_place', 'matricule', 'parent_phone', 'parent_name', 'parent_email'];
 
     /**
      * Sans $save, rien n'est écrit : on compte seulement ce qui serait fait.
@@ -72,9 +72,9 @@ class StudentImportService
 
                     continue;
                 }
-                // Le nom d'un parent ne va jamais avec le téléphone d'un autre.
+                // Le nom et l'e-mail d'un parent ne vont jamais avec le téléphone d'un autre.
                 $conflict = $student->parent_phone && $key !== null && SiblingService::key($student->parent_phone) !== $key;
-                $missing = array_filter($r, fn ($v, $k) => in_array($k, self::FILL, true) && $v !== null && ! $student->{$k} && ! ($k === 'parent_name' && $conflict), ARRAY_FILTER_USE_BOTH);
+                $missing = array_filter($r, fn ($v, $k) => in_array($k, self::FILL, true) && $v !== null && ! $student->{$k} && ! (in_array($k, ['parent_name', 'parent_email'], true) && $conflict), ARRAY_FILTER_USE_BOTH);
                 if ($missing === []) {
                     $same++;
 
@@ -151,6 +151,7 @@ class StudentImportService
         if (SiblingService::key($out['parent_phone']) === null) {
             $out['parent_phone'] = null;
         }
+        $out['parent_email'] = CodeDeliveryService::email($out['parent_email']);
         $out['sex'] = in_array($row['sex'] ?? null, ['F', 'M'], true) ? $row['sex'] : null;
         $date = $row['birth_date'] ?? null;
         $out['birth_date'] = is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $d) && checkdate((int) $d[2], (int) $d[3], (int) $d[1]) && $date <= now()->format('Y-m-d') ? $date : null;

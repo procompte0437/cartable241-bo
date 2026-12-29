@@ -8,7 +8,7 @@ use App\Models\Province;
 use App\Models\School;
 use Illuminate\Http\JsonResponse;
 
-/** Provinces et villes des listes déroulantes. Public : il en faut pour créer une école. */
+/** Provinces et villes des listes déroulantes. Public : l'inscription des élèves en a besoin. */
 class PlaceController extends Controller
 {
     public function __invoke(): JsonResponse
@@ -19,10 +19,10 @@ class PlaceController extends Controller
         ])]);
     }
 
-    /** Tous les établissements, avec leur ville. « taken » : une direction l'a déjà ouvert, on ne peut plus le choisir. */
+    /** Tous les établissements, avec leur ville. « taken » : il utilise déjà Cartable241. */
     public function schools(): JsonResponse
     {
-        return response()->json(['schools' => School::query()->whereNotNull('city_id')->where('blocked', false)->orderBy('name')->get(['id', 'name', 'city_id', 'owner_id'])
-            ->map(fn (School $s) => ['id' => $s->id, 'name' => $s->name, 'cityId' => $s->city_id, 'taken' => $s->owner_id !== null])]);
+        return response()->json(['schools' => School::query()->whereNotNull('city_id')->where('blocked', false)->orderBy('name')->get(['id', 'name', 'city_id', 'owner_id', 'rev'])
+            ->map(fn (School $s) => ['id' => $s->id, 'name' => $s->name, 'cityId' => $s->city_id, 'taken' => ! $s->inDirectory()])]);
     }
 }

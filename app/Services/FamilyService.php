@@ -49,6 +49,7 @@ class FamilyService
             'matricule' => $s->matricule, 'sex' => $s->sex, 'birth_date' => $s->birth_date, 'birth_place' => $s->birth_place, 'photo_hash' => $s->photo_hash,
             'class' => $of(SchoolClass::class)->where('uid', $s->class_uid)->value('name'),
             'school' => ['name' => $s->school->name, 'city' => $s->school->city, 'phone' => $s->school->phone, 'head' => $s->school->head, 'year' => $s->school->year, 'terms' => $s->school->terms],
+            'history' => $s->class_history ?? [],
             'courses' => $courses->sortBy(fn ($c) => [$subjects[$c->subject_uid]?->position ?? 0, $subjects[$c->subject_uid]?->name ?? ''])
                 ->map(fn ($c) => ['uid' => $c->uid, 'subject' => $subjects[$c->subject_uid]?->name ?? '—', 'teacher' => $staff[$c->staff_uid] ?? null, 'coef' => $c->coef])->values()->all(),
             'evaluations' => $of(Evaluation::class)->where('year', $s->school->year)->whereIn('course_uid', $courses->pluck('uid'))->orderByDesc('held_on')->get()

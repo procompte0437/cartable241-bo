@@ -2,9 +2,10 @@
 @section('title', $school->name)
 @section('content')
 <a class="back" href="{{ route('gestion.ecoles') }}">‹ Écoles</a>
-<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div><div class="row">@if ($school->owner_id)<a class="btn gold" href="{{ route('gestion.ecole.eleves', $school) }}">Importer des élèves</a>@endif @include('gestion._statut')</div></div>
+<div class="head"><div><h1>{{ $school->name }}</h1><p>{{ $school->city }}{{ $school->place ? ', '.$school->place->province->name : '' }} {{ $school->phone ? '· '.$school->phone : '' }} · année {{ $school->year }}</p></div><div class="row">@if (! $school->inDirectory())<a class="btn gold" href="{{ route('gestion.ecole.codes', $school) }}">Codes d'accès</a><a class="btn out" href="{{ route('gestion.ecole.eleves', $school) }}">Importer des élèves</a>@endif @include('gestion._statut')</div></div>
+@include('gestion._proviseur')
 <div class="grid g4" style="margin-bottom:18px">
-  <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->inDirectory() ? '—' : $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->inDirectory() ? 'l\'essai démarre à l\'inscription' : ($school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)') }}</i></div>
+  <div class="card kpi dark"><small>Fin d'accès</small><b style="font-size:22px">{{ $school->inDirectory() ? '—' : $school->accessEndsAt()->translatedFormat('d M Y') }}</b><i>{{ $school->inDirectory() ? 'l\'essai démarre à la connexion du proviseur' : ($school->isExpired() ? 'terminé' : $school->daysLeft().' jour(s) restant(s)') }}</i></div>
   <div class="card kpi"><small>Élèves</small><b>{{ $school->students_count }}</b><i>{{ $school->classes_count }} classe(s)</i></div>
   <div class="card kpi"><small>Personnel</small><b>{{ $school->staff_count }}</b><i>direction et enseignants</i></div>
   <div class="card kpi"><small>Parents connectés</small><b>{{ $parents }}</b><i>comptes rattachés</i></div>
@@ -14,8 +15,8 @@
     <div class="card"><h2>Personnel</h2>
       <table><tbody>
       @foreach ($staff as $s)
-        <tr><td><b>{{ $s->name }}</b><div class="mut sm">{{ $s->roleName() }}</div></td>
-        <td class="num">@if ($s->account)<a href="{{ route('gestion.compte', $s->account) }}">{{ $s->account->phone }}</a>@else<span class="mut">pas encore connecté</span>@endif</td></tr>
+        <tr @class(['link' => $s->account])><td><b>{{ $s->name }}</b><div class="mut sm">{{ $s->roleName() }}</div></td>
+        <td class="num">@if ($s->account)<a href="{{ route('gestion.compte', $s->account) }}">{{ $s->account->phone ?? 'connecté' }}</a>@else<span class="mut">pas encore connecté</span>@endif</td></tr>
       @endforeach
       </tbody></table>
     </div>

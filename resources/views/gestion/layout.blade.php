@@ -22,7 +22,7 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 /* barre latérale */
 .side{background:linear-gradient(180deg,#12294A 0%,#0A1A31 100%);color:#DCE7F5;padding:22px 16px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px;border-right:1px solid #1C3558}
 .brand{display:flex;align-items:center;gap:12px;padding:4px 10px 26px}
-.brand .logo{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#F6D46A,#C9971A);display:grid;place-items:center;color:var(--ink);font-weight:800;font-size:19px;box-shadow:0 6px 18px -6px rgba(233,185,44,.7)}
+.brand .logo{width:40px;height:40px;border-radius:12px;object-fit:cover;box-shadow:0 6px 18px -6px rgba(0,0,0,.5)}
 .brand b{display:block;font-family:Fraunces,Georgia,serif;font-size:19px;color:#fff;letter-spacing:.01em}
 .brand small{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8FA8C8}
 .sect{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7C95B6;padding:14px 12px 6px}
@@ -69,6 +69,10 @@ td{padding:14px;border-bottom:1px solid var(--line);vertical-align:middle}
 tr:last-child td{border-bottom:0}
 tbody tr.link{cursor:pointer;transition:background .12s}
 tbody tr.link:hover{background:#F5F9FE}
+tbody tr.link{position:relative}
+tbody tr.link a::after{content:"";position:absolute;inset:0}
+tbody tr.link a:focus-visible{outline:0}
+tbody tr.link:focus-within:has(a:focus-visible){outline:2px solid #2B7DE1;outline-offset:-2px}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .mut{color:var(--mut)}
 .sm{font-size:13px}
@@ -155,7 +159,7 @@ label.f{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:0 0
 <div class="scrim" onclick="document.body.classList.remove('menu')"></div>
 <div class="shell">
   <aside class="side">
-    <div class="brand"><span class="logo">C</span><span><b>Cartable241</b><small>Back-office</small></span></div>
+    <div class="brand"><img class="logo" src="{{ asset('icon192.png') }}" alt=""><span><b>Cartable241</b><small>Back-office</small></span></div>
     <div class="sect">Pilotage</div>
     <a class="nav {{ request()->routeIs('gestion.home') ? 'on' : '' }}" href="{{ route('gestion.home') }}">
       <svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Tableau de bord</a>

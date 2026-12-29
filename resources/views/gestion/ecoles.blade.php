@@ -1,7 +1,7 @@
 @extends('gestion.layout')
 @section('title', 'Écoles')
 @section('content')
-<div class="head"><div><div class="eyebrow">Suivi</div><h1>Écoles</h1><p>{{ $schools->total() }} école(s)</p></div></div>
+<div class="head"><div><div class="eyebrow">Suivi</div><h1>Écoles</h1><p>{{ $schools->total() }} école(s). Ouvrez une école pour créer le compte de son proviseur.</p></div><a class="btn gold" href="{{ route('gestion.ecole.nouvelle') }}">+ Nouvelle école</a></div>
 <form class="filters" method="get">
   <div class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" name="q" value="{{ $q }}" aria-label="Rechercher" placeholder="Nom, ville ou numéro…"></div>
   <select name="statut" aria-label="Statut" onchange="this.form.submit()">
@@ -26,7 +26,7 @@
     <thead><tr><th>École</th><th>Statut</th><th>Fin d'accès</th><th class="hide-sm">Dernière synchro</th></tr></thead>
     <tbody>
     @foreach ($schools as $school)
-      <tr><td>@include('gestion._ecole')</td><td>@include('gestion._statut')</td><td>@include('gestion._fin')</td><td class="hide-sm mut sm">{{ $school->last_sync_at?->diffForHumans() ?? 'jamais' }}</td></tr>
+      <tr class="link"><td>@include('gestion._ecole')</td><td>@include('gestion._statut')</td><td>@include('gestion._fin')</td><td class="hide-sm mut sm">{{ $school->last_sync_at?->diffForHumans() ?? 'jamais' }}</td></tr>
     @endforeach
     </tbody>
   </table>

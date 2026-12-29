@@ -1,8 +1,8 @@
 {{-- Province puis ville : la seconde liste ne montre que les villes de la province choisie. --}}
 <div class="row" data-lieu>
-  <select data-province aria-label="Province"><option value="">Province…</option>@foreach ($places as $p)<option value="{{ $p->id }}" @selected($school->place?->province_id === $p->id)>{{ $p->name }}</option>@endforeach</select>
-  <select name="city_id" aria-label="Ville" required><option value="">Ville…</option>@foreach ($places as $p)@foreach ($p->cities as $c)<option value="{{ $c->id }}" data-p="{{ $p->id }}" @selected($school->city_id === $c->id)>{{ $c->name }}</option>@endforeach @endforeach</select>
-  <button class="btn out">Enregistrer</button>
+  <select data-province aria-label="Province"><option value="">Province…</option>@foreach ($places as $p)<option value="{{ $p->id }}" @selected($p->cities->contains('id', (int) old('city_id', $school->city_id)))>{{ $p->name }}</option>@endforeach</select>
+  <select name="city_id" aria-label="Ville" required><option value="">Ville…</option>@foreach ($places as $p)@foreach ($p->cities as $c)<option value="{{ $c->id }}" data-p="{{ $p->id }}" @selected((int) old('city_id', $school->city_id) === $c->id)>{{ $c->name }}</option>@endforeach @endforeach</select>
+  @unless ($bare ?? false)<button class="btn out">Enregistrer</button>@endunless
 </div>
 <script>
 (() => {

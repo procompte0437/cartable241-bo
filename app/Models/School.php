@@ -102,7 +102,7 @@ class School extends Model
         return max(0, (int) ceil(now()->diffInSeconds($this->accessEndsAt(), false) / 86400));
     }
 
-    /** Connue par le répertoire du Gabon, mais aucune direction ne l'a encore ouverte. */
+    /** Connue par le répertoire du Gabon, mais son proviseur n'a pas encore de code. */
     public function inDirectory(): bool
     {
         return $this->owner_id === null && $this->rev === 0;

@@ -9,11 +9,11 @@ class AccountToken extends Model
 {
     protected $table = 'jetons_connexion';
 
-    protected $fillable = ['account_id', 'token_hash', 'device', 'last_used_at'];
+    protected $fillable = ['account_id', 'token_hash', 'device', 'last_used_at', 'scope'];
 
     protected function casts(): array
     {
-        return ['last_used_at' => 'datetime'];
+        return ['last_used_at' => 'datetime', 'scope' => 'array'];
     }
 
     public function account(): BelongsTo

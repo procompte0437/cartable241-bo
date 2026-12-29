@@ -1,6 +1,9 @@
 <?php
 
+use App\Http\Controllers\Gestion\AccessCodeController;
+use App\Http\Controllers\Gestion\CodeDeliveryController;
 use App\Http\Controllers\Gestion\ConsoleController;
+use App\Http\Controllers\Gestion\HeadController;
 use App\Http\Controllers\Gestion\ReferentielController;
 use App\Http\Controllers\Gestion\StudentImportController;
 use Illuminate\Support\Facades\Route;
@@ -17,6 +20,9 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
         Route::post('/deconnexion', [ConsoleController::class, 'logout'])->name('logout');
 
         Route::get('/ecoles', [ConsoleController::class, 'schools'])->name('ecoles');
+        Route::get('/ecoles/nouvelle', [HeadController::class, 'create'])->name('ecole.nouvelle');
+        Route::post('/ecoles', [HeadController::class, 'store'])->name('ecole.creer');
+        Route::post('/ecoles/{school}/proviseur', [HeadController::class, 'update'])->name('ecole.proviseur');
         Route::get('/ecoles/{school}', [ConsoleController::class, 'school'])->name('ecole');
         Route::post('/ecoles/{school}/essai', [ConsoleController::class, 'trial'])->name('ecole.essai');
         Route::post('/ecoles/{school}/renouveler', [ConsoleController::class, 'renew'])->name('ecole.renouveler');
@@ -27,6 +33,14 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
 
         Route::get('/ecoles/{school}/eleves', [StudentImportController::class, 'form'])->name('ecole.eleves');
         Route::post('/ecoles/{school}/eleves', [StudentImportController::class, 'store'])->name('ecole.eleves.store');
+
+        Route::get('/ecoles/{school}/codes', [AccessCodeController::class, 'index'])->name('ecole.codes');
+        Route::post('/ecoles/{school}/codes', [AccessCodeController::class, 'store'])->name('ecole.codes.store');
+        Route::post('/ecoles/{school}/codes/generer', [AccessCodeController::class, 'generate'])->name('ecole.codes.generer');
+        Route::post('/ecoles/{school}/envoi', [CodeDeliveryController::class, 'send'])->name('ecole.envoi');
+        Route::post('/ecoles/{school}/envoi/suivi', [CodeDeliveryController::class, 'refresh'])->name('ecole.envoi.suivi');
+        Route::post('/ecoles/{school}/envoi/contact', [CodeDeliveryController::class, 'contact'])->name('ecole.envoi.contact');
+        Route::post('/ecoles/{school}/codes/{uid}', [AccessCodeController::class, 'renew'])->name('ecole.codes.renouveler');
 
         Route::get('/comptes', [ConsoleController::class, 'accounts'])->name('comptes');
         Route::get('/comptes/{account}', [ConsoleController::class, 'account'])->name('compte');
@@ -44,5 +58,7 @@ Route::prefix('gestion')->name('gestion.')->group(function () {
 
         Route::get('/reglages', [ConsoleController::class, 'settings'])->name('reglages');
         Route::post('/reglages', [ConsoleController::class, 'saveSettings'])->name('reglages.store');
+        Route::post('/reglages/envoi', [CodeDeliveryController::class, 'settings'])->name('reglages.envoi');
+        Route::post('/reglages/envoi/essai', [CodeDeliveryController::class, 'test'])->middleware('throttle:10,1')->name('reglages.essai');
     });
 });
